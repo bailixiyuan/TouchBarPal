@@ -5,7 +5,7 @@
 [![Architecture](https://img.shields.io/badge/arch-universal%20(arm64%20%2B%20x86__64)-lightgrey.svg)](#从源码构建)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-给带 Touch Bar 的 Mac 增加一条常驻的全局工具条：**剪贴板历史**、**快捷输入**、**App 启动器**、**快捷键提示**、**系统监控**和一只会走动的宠物。
+给带 Touch Bar 的 Mac 增加一条常驻的全局工具条：**剪贴板历史**、**快捷输入**、**App 启动器**、**快捷键提示**、**音乐封面流**、**系统监控**和一只会走动的宠物。
 
 TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态栏。无论当前前台是谁，工具条都保持可见；点 `‹` 返回，点最左侧 `×` 收起。
 
@@ -68,10 +68,24 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 ![宠物墙](docs/images/05-pets.png)
 
+### 音乐封面流
+
+- 通过网易云音乐桌面版的本机调试端口（`127.0.0.1:9222`）读取**真实播放队列**，不是页面上打开的歌单。
+- 队列在触控栏上排成一列 3D 封面：左右拖动带惯性和回弹，轻点封面即播放该首，再点正在播放的那首切换播放/暂停。
+- 左侧信息栏显示封面、歌名、歌手、第几首/共几首、播放状态与进度；信息栏底图是当前封面的高斯模糊。
+- 有 LRC 就显示同步歌词：长句循环滚动或自动缩小字号整句显示。
+- 封面大小、倾斜角度、间距、主封面两侧距离、圆角、渐隐、歌词字号与滚动速度、信息栏磨砂等十余项可在 设置 › 音乐 里即时调整。
+- 点最左侧 `×` 回到主条；音乐的轮询只在封面流页面上运行，离开即停。
+
+![音乐封面流](docs/images/09-music.png)
+
+> 这一页移植自 [TouchFlow](https://github.com/NikoBuildNothing/TouchFlow)（作者 NikoBuildNothing），见[致谢](#致谢)。
+
 ### 设置
 
-- 工具栏、快捷输入、监控、通用四个标签页。
+- 工具栏、快捷输入、监控、音乐、通用五个标签页。
 - 控制主条显示哪些 App、显示数量、监控开关、登录启动、辅助功能授权。
+- 音乐页里管理封面流入口、外观参数，以及「以调试模式重启网易云」。
 - 首次使用有权限引导和诊断信息。
 
 ![设置窗口](docs/images/07-settings.png)
@@ -173,6 +187,10 @@ open .build
 - 重新编译后如果自动粘贴失效，请在辅助功能中移除旧条目再重新勾选。
 - 密码等敏感内容是否被记录，取决于来源 App 是否按惯例标记剪贴板类型。
 - 快捷键提示读取的是菜单栏；没有菜单项的操作不会出现。
+- **音乐封面流依赖网易云音乐桌面版**
+  需要用 `--remote-debugging-port=9222` 启动网易云（设置 › 音乐 里有一键重启）；
+  网易云更新页面结构后，读取播放队列的脚本可能需要跟着调整。
+  没有安装网易云时，音乐页只会提示连接失败，不影响其它功能。
 
 ---
 
@@ -198,9 +216,20 @@ Sources/
   Monitors.swift           天气 / 电池 / CPU / 内存采样
   PreferencesWindowController.swift 设置窗口
   SelfTest.swift           无界面自检
+  MusicModels.swift        曲目 / 队列模型（移植自 TouchFlow）
+  MusicController.swift    封面流页面编排：轮询、进度、选歌、歌词
+  MusicFlowView.swift      触控栏上的封面流视图
+  MusicNetEaseBridge.swift 通过 CDP 读取网易云播放队列
+  MusicCDPClient.swift     最小可用的 Runtime.evaluate WebSocket 客户端
+  MusicImageStore.swift    封面缓存与预取
+  MusicLyricsStore.swift   LRC 抓取与解析
+  MusicNowPlaying.swift    MediaRemote 播放进度锚点
+  MusicFlowSettings.swift  封面流外观设置
 Resources/
   Info.plist               LSUIElement 与版本信息
   spritesheet.webp         内置水豚精灵图
+  nowplaying/              读取系统 Now Playing 的 Perl 胶水脚本与
+                           MediaRemoteMini.dylib（BSD-3-Clause）
 tools/
   make-icon.swift          生成 App 图标
   package.sh               生成 zip / dmg / SHA-256
@@ -214,6 +243,16 @@ docs/                      安装、构建、功能与截图
 见 [CONTRIBUTING.md](CONTRIBUTING.md)。Bug 与功能请求请用 Issue 模板；提交前请先跑 `--selftest`。
 发布流程见 [docs/PUBLISHING.md](docs/PUBLISHING.md)。
 
+## 致谢
+
+- **音乐封面流**移植自 [NikoBuildNothing/TouchFlow](https://github.com/NikoBuildNothing/TouchFlow)：
+  取封面流的视图、网易云播放队列读取、歌词与进度逻辑，改造成本工具条上的一个页面。
+  按原作者要求：非盈利使用，并在此标注创意来源。
+- **MediaRemoteMini.dylib**（读取系统 Now Playing）来自
+  [nowplaying-cli](https://github.com/kirtan-shah/nowplaying-cli) 的 `src/mediaremote-mini/`，
+  BSD 3-Clause，全文见 [`Resources/nowplaying/BSD-3-Clause.txt`](Resources/nowplaying/BSD-3-Clause.txt)。
+- 内置水豚与示例宠物素材仅用于演示。
+
 ## 许可
 
-[MIT](LICENSE)。内置水豚与示例宠物素材仅用于演示，请按其原始许可使用。
+[MIT](LICENSE)。第三方组件许可见上节「致谢」。

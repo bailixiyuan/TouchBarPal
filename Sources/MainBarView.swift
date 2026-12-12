@@ -13,6 +13,7 @@ final class MainBarView: NSView {
     let appsButton = MainBarView.makeChip("应用", symbol: "square.grid.2x2")
     let shortcutButton = MainBarView.makeChip("快捷键", symbol: "command")
     let petWallButton = MainBarView.makeChip("宠物墙", symbol: "pawprint.fill")
+    let musicButton = MainBarView.makeChip("音乐", symbol: "music.note")
 
     let weatherButton = MainBarView.makeChip("—°", symbol: "cloud.sun.fill")
     let batteryButton = MainBarView.makeChip("--%", symbol: "battery.100")
@@ -27,6 +28,7 @@ final class MainBarView: NSView {
     private var slotCount = 0
     private var monitors: [Monitor] = []
     private var showPet = true
+    private var showMusic = true
 
     private let maxSlots = AppSettings.maximumRecentLimit
     private let gap: CGFloat = 6
@@ -39,7 +41,7 @@ final class MainBarView: NSView {
         super.init(frame: frameRect)
 
         for button in [clipboardButton, phraseButton, appsButton, shortcutButton, petWallButton,
-                       weatherButton, batteryButton, cpuButton, memoryButton] {
+                       musicButton, weatherButton, batteryButton, cpuButton, memoryButton] {
             addSubview(button)
         }
 
@@ -63,10 +65,12 @@ final class MainBarView: NSView {
 
     // MARK: - Content
 
-    func configure(slots: Int, monitors: [Monitor], showPet: Bool) {
+    func configure(slots: Int, monitors: [Monitor], showPet: Bool, showMusic: Bool) {
         slotCount = slots
         self.monitors = monitors
         self.showPet = showPet
+        self.showMusic = showMusic
+        musicButton.isHidden = !showMusic
         pet.isHidden = !showPet
         // A removed monitor keeps its old frame otherwise and stays drawn on
         // top of the app icons that move into its place.
@@ -98,6 +102,7 @@ final class MainBarView: NSView {
         for button in [clipboardButton, phraseButton, appsButton, shortcutButton, petWallButton] {
             used += chipWidth(button) + gap
         }
+        if showMusic { used += chipWidth(musicButton) + gap }
         for monitor in monitors {
             used += chipWidth(button(for: monitor)) + gap
         }
@@ -129,6 +134,7 @@ final class MainBarView: NSView {
         place(appsButton, width: chipWidth(appsButton))
         place(shortcutButton, width: chipWidth(shortcutButton))
         place(petWallButton, width: chipWidth(petWallButton))
+        if showMusic { place(musicButton, width: chipWidth(musicButton)) }
 
         for monitor in monitors {
             let button = button(for: monitor)

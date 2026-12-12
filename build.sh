@@ -29,6 +29,17 @@ cp "Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "Resources/spritesheet.webp" "$APP/Contents/Resources/spritesheet.webp"
 
+# Now-playing helper for the music page: a Perl glue script plus the
+# BSD-3-Clause MediaRemoteMini adapter (see Resources/nowplaying/README.md).
+# macOS only hands Now Playing data to system-signed processes, so the app asks
+# through /usr/bin/perl instead of linking MediaRemote itself.
+mkdir -p "$APP/Contents/Resources/nowplaying"
+cp "Resources/nowplaying/read-nowplaying.pl" "$APP/Contents/Resources/nowplaying/"
+cp "Resources/nowplaying/MediaRemoteMini.dylib" "$APP/Contents/Resources/nowplaying/"
+cp "Resources/nowplaying/BSD-3-Clause.txt" "$APP/Contents/Resources/nowplaying/"
+cp "Resources/nowplaying/README.md" "$APP/Contents/Resources/nowplaying/"
+chmod +x "$APP/Contents/Resources/nowplaying/read-nowplaying.pl"
+
 # The private Touch Bar headers are imported through a bridging header.
 # Ad-hoc signing and no hardened runtime are required for the private
 # NSTouchBar system-modal API to work.
@@ -42,6 +53,8 @@ for ARCH in "${ARCHS[@]}"; do
     -import-objc-header Sources/PrivateTouchBar.h \
     -framework AppKit \
     -framework CoreGraphics \
+    -framework QuartzCore \
+    -framework CoreImage \
     -o "$OUT" \
     Sources/*.swift
   SLICES+=("$OUT")

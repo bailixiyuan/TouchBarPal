@@ -30,6 +30,7 @@ final class AppSettings {
     private let longitudeKey = "weatherLongitude"
     private let showPetKey = "showPet"
     private let selectedPetKey = "selectedPetID"
+    private let showMusicKey = "showMusic"
 
     static let defaultRecentLimit = 12
     static let maximumRecentLimit = 14
@@ -97,6 +98,14 @@ final class AppSettings {
     var selectedPetID: String {
         get { defaults.string(forKey: selectedPetKey) ?? PetAsset.builtIn.id }
         set { defaults.set(newValue, forKey: selectedPetKey); notify() }
+    }
+
+    // MARK: - Music
+
+    /// Whether the music entry (`music.note`) is offered on the main bar.
+    var showMusic: Bool {
+        get { bool(showMusicKey, default: true) }
+        set { defaults.set(newValue, forKey: showMusicKey); notify() }
     }
 
     var cityName: String {

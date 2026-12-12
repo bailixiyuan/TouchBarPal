@@ -234,10 +234,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "TouchBarPal 已启动"
         alert.informativeText = """
-        Touch Bar 上现在有剪贴板历史和应用启动器两个图标，后面是你选定的 App 图标。
+        Touch Bar 上现在有剪贴板、快捷输入、应用、快捷键、宠物墙和音乐入口，后面是你选定的 App 图标。
 
         点击剪贴板记录会自动粘贴；首次使用需要授予「辅助功能」权限。
         未授权时只会复制，需要手动按 ⌘V。
+
+        音乐入口打开网易云封面流，需要网易云以调试端口启动；在 设置 › 音乐 里可一键重启它。
 
         点最左侧的 × 收起工具条（不会退出 App）；之后点 Control Strip 里的图标或菜单栏图标即可重新显示。
         在菜单栏图标 ›「设置…」（⌘,）里决定条上显示哪些 App，可选最近使用或自定义列表。
@@ -257,10 +259,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = """
         Touch Bar 左侧的「剪贴板」保存最近 40 条文本记录，点击一条即可粘贴。
         「应用」列出来自 /Applications 的应用，滑动浏览、点击启动。
+        「音乐」打开网易云封面流：拖动翻歌、轻点播放，点最左侧 × 回到主条。
         点 × 收起工具条；收起后可从 Control Strip 或菜单栏图标恢复。
 
         自动粘贴需要「辅助功能」权限：
         系统设置 › 隐私与安全性 › 辅助功能。
+
+        音乐页需要网易云音乐以调试端口（9222）启动，可在 设置 › 音乐 里一键重启。
 
         提示：
         • 密码管理器标记为 concealed 的内容不会被记录。
@@ -294,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         自动粘贴（辅助功能）：\(AXIsProcessTrusted() ? "已授权" : "未授权")
         剪贴板历史：\(ClipboardStore.shared.items.count) 条
         已发现应用：\(AppCatalog.shared.apps.count) 个
+        音乐（网易云控制端口）：\(MusicController.shared.bridgeAvailable ? "已连接" : "未连接")
         Touch Bar 模式：\(mode)
 
         数据目录：~/Library/Application Support/TouchBarPal

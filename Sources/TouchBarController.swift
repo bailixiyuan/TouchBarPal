@@ -14,6 +14,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private let appsPageBar = NSTouchBar()
     private let petWallPageBar = NSTouchBar()
     private let shortcutPageBar = NSTouchBar()
+    private let musicPageBar = NSTouchBar()
     private var presentedBar: NSTouchBar?
     /// Whether a system-modal bar is currently on screen.
     var isPresented: Bool { presentedBar != nil }
@@ -50,6 +51,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         static let appsScrubber = NSTouchBarItem.Identifier("com.local.touchbarpal.appsScrubber")
         static let petWall = NSTouchBarItem.Identifier("com.local.touchbarpal.petWall")
         static let shortcutScrubber = NSTouchBarItem.Identifier("com.local.touchbarpal.shortcutScrubber")
+        static let musicFlow = NSTouchBarItem.Identifier("com.local.touchbarpal.musicFlow")
     }
 
     // MARK: - Setup
@@ -62,6 +64,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         appsPageBar.delegate = self
         petWallPageBar.delegate = self
         shortcutPageBar.delegate = self
+        musicPageBar.delegate = self
         bar.customizationIdentifier = NSTouchBar.CustomizationIdentifier("com.local.touchbarpal.bar")
 
         buildItems()
@@ -75,6 +78,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         appsPageBar.defaultItemIdentifiers = [ID.back, ID.appsScrubber]
         petWallPageBar.defaultItemIdentifiers = [ID.back, ID.petWall]
         shortcutPageBar.defaultItemIdentifiers = [ID.back, ID.shortcutScrubber]
+        // The flow draws its own close button on the left, so this page needs
+        // no separate back chevron.
+        musicPageBar.defaultItemIdentifiers = [ID.musicFlow]
 
         refreshPetWall()
         applyLayout()
@@ -109,6 +115,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                 case "phrases": self?.showPhrasePage()
                 case "pets": self?.showPetWall()
                 case "shortcuts": self?.showShortcutPage()
+                case "music": self?.showMusicPage()
                 case "main": self?.showMain()
                 default: self?.showClipboardPage()
                 }
@@ -127,6 +134,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         main.appsButton.action = #selector(showAppsPage)
         main.shortcutButton.target = self
         main.shortcutButton.action = #selector(showShortcutPage)
+        main.musicButton.target = self
+        main.musicButton.action = #selector(showMusicPage)
         // The real Touch Bar can be narrower than the intrinsic width; re-fit
         // the app row once actual bounds are known.
         main.onWidthChange = { [weak self] in self?.applyLayout() }
@@ -207,6 +216,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         items[ID.shortcutScrubber] = shortcutItem
         shortcutScrubber = shortcutView
 
+        // Music cover flow -----------------------------------------------------
+        // Same 840 pt width as the other pages: the fan lays itself out from the
+        // real bounds, so a different bar width just shows more/fewer sleeves.
+        let flow = MusicFlowView(frame: NSRect(x: 0, y: 0, width: 840, height: 30))
+        flow.onClose = { [weak self] in self?.showMain() }
+        let flowItem = NSCustomTouchBarItem(identifier: ID.musicFlow)
+        flowItem.view = flow
+        items[ID.musicFlow] = flowItem
+        MusicController.shared.attach(view: flow)
+
         // Back -----------------------------------------------------------------
         // A plain NSButtonTouchBarItem stretches to the widest native bezel, so
         // use a custom view to keep the chevron compact.
@@ -267,12 +286,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let desired = min(AppCatalog.shared.barApps.count, maxSlots,
                           mainBar?.appCapacity(for: monitors) ?? maxSlots)
 
-        let signature = "\(desired)|\(settings.showPet)|\(settings.selectedPetID)|\(monitors)"
+        let signature = "\(desired)|\(settings.showPet)|\(settings.selectedPetID)|\(monitors)|\(settings.showMusic)"
         guard signature != layoutSignature else { return }
         layoutSignature = signature
         slotCount = desired
 
-        mainBar?.configure(slots: desired, monitors: monitors, showPet: settings.showPet)
+        mainBar?.configure(slots: desired, monitors: monitors,
+                           showPet: settings.showPet, showMusic: settings.showMusic)
     }
 
     /// Rebuilds the wall only when the pet library actually changes, instead
@@ -374,6 +394,11 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         present(appsPageBar)
     }
 
+    /// Cover flow of NetEase's real play queue (ported from TouchFlow).
+    @objc private func showMusicPage() {
+        present(musicPageBar)
+    }
+
     /// Lists the frontmost app's menu shortcuts. Reading happens off the main
     /// thread because each Accessibility call is a synchronous IPC.
     @objc private func showShortcutPage() {
@@ -440,11 +465,21 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         DFRPrivate.hideCloseBox()
         NSTouchBar.presentSystemModalTouchBar(target, placement: 0, systemTrayItemIdentifier: ID.tray)
         presentedBar = target
+        NSLog("TouchBarPal presented page=\(target.defaultItemIdentifiers.first?.rawValue ?? "-")")
+
+        // The music page polls NetEase ~2×/s and anchors a progress clock; it
+        // only runs while that page is the one on screen.
+        if target === musicPageBar {
+            MusicController.shared.begin()
+        } else {
+            MusicController.shared.end()
+        }
     }
 
     /// Collapses the bar into its Control Strip tray item, so it can be
     /// summoned again by tapping that item (or the menu).
     func hide() {
+        MusicController.shared.end()
         guard let presentedBar else { return }
         NSTouchBar.minimizeSystemModalTouchBar(presentedBar)
         self.presentedBar = nil

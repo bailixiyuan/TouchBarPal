@@ -105,6 +105,53 @@ if let index = CommandLine.arguments.firstIndex(of: "--press-shortcut"),
     exit(ok ? 0 : 1)
 }
 
+// Headless music check: `--dump-music-queue` prints what the music page would
+// show for the running NetEase (needs it started with
+// --remote-debugging-port=9222). Used to verify the bridge without the bar.
+if CommandLine.arguments.contains("--dump-music-queue") {
+    _ = NSApplication.shared
+    let bridge = NetEaseBridge()
+    guard bridge.isAvailable else {
+        FileHandle.standardError.write(
+            "netease control port 9222 is closed; start NetEase with --remote-debugging-port=9222\n"
+                .data(using: .utf8) ?? Data()
+        )
+        exit(2)
+    }
+    do {
+        let queue = try bridge.liveQueue()
+        print("tracks=\(queue.tracks.count) current=\(queue.currentIndex.map(String.init) ?? "-")"
+              + " source=\(queue.sourceTitle.isEmpty ? "-" : queue.sourceTitle)")
+        for track in queue.tracks.prefix(8) {
+            let marker = track.index == queue.currentIndex ? "▶" : " "
+            print("\(marker) \(track.index)\t\(track.title)\t\(track.artist)\t\(Int(track.duration / 1000))s")
+        }
+        if let status = try? bridge.liveStatus() {
+            print("playing=\(status.isPlaying) elapsed=\(status.elapsed.map { String(format: "%.1f", $0) } ?? "-")"
+                  + " listVersion=\(status.listVersion)")
+        }
+        exit(0)
+    } catch {
+        FileHandle.standardError.write((error.localizedDescription + "\n").data(using: .utf8) ?? Data())
+        exit(1)
+    }
+}
+
+// Headless playback toggle: `--music-toggle` drives NetEase's own play/pause
+// button over the control port (used to check the playback path).
+if CommandLine.arguments.contains("--music-toggle") {
+    _ = NSApplication.shared
+    let bridge = NetEaseBridge()
+    do {
+        let ok = try bridge.togglePlayPause()
+        print(ok ? "toggled" : "failed")
+        exit(ok ? 0 : 1)
+    } catch {
+        FileHandle.standardError.write((error.localizedDescription + "\n").data(using: .utf8) ?? Data())
+        exit(1)
+    }
+}
+
 // Headless sanity check for the clipboard store and app scanner.
 // Run the built binary with --selftest.
 if CommandLine.arguments.contains("--selftest") {

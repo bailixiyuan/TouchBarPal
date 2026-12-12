@@ -387,7 +387,7 @@ enum SelfTest {
         check("chip ignores clicks outside", barChip.hitTest(NSPoint(x: -8, y: 15)) == nil)
 
         let monitorBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 860, height: 30))
-        monitorBar.configure(slots: 2, monitors: [.battery], showPet: false)
+        monitorBar.configure(slots: 2, monitors: [.battery], showPet: false, showMusic: true)
         check("removed monitor chips are hidden",
               monitorBar.weatherButton.isHidden
               && monitorBar.cpuButton.isHidden
@@ -397,6 +397,77 @@ enum SelfTest {
         check("toggles a monitor", AppSettings.shared.showBattery == !batteryBefore)
         AppSettings.shared.showBattery = batteryBefore
         check("restores a monitor toggle", AppSettings.shared.showBattery == batteryBefore)
+
+        // Music cover flow (ported from TouchFlow) ---------------------------
+        let musicBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 860, height: 30))
+        musicBar.configure(slots: 0, monitors: [], showPet: false, showMusic: false)
+        check("music chip can be hidden", musicBar.musicButton.isHidden)
+        musicBar.configure(slots: 0, monitors: [], showPet: false, showMusic: true)
+        check("music chip shows when enabled", !musicBar.musicButton.isHidden)
+        check("music chip keeps its label", musicBar.musicButton.titleText == "音乐")
+
+        var queue = Playlist(id: "queue", uid: "", title: "测试队列", coverURL: "", tracks: [
+            Track(id: "1001", title: "Song A", artist: "X", album: "", coverURL: "", duration: 180, index: 0),
+            Track(id: "1002", title: "Song B", artist: "Y", album: "", coverURL: "", duration: 200, index: 1)
+        ])
+        check("empty playlist has no current track", queue.currentIndex == nil)
+        queue.currentID = "1002"
+        check("playlist resolves the current track by song id", queue.currentIndex == 1)
+        queue.currentID = "not-in-queue"
+        queue.currentTitle = "Song B"
+        queue.currentArtist = "Y"
+        check("playlist falls back to the track title", queue.currentIndex == 1)
+        check("track normalisation folds full-width brackets",
+              Track.norm("Song （Live）") == "song(live)")
+        check("js literal escapes quotes", "a\"b".jsLiteral == "\"a\\\"b\"")
+
+        let lyrics = LyricsStore.parse("[00:12.50]第一句\n[00:03.00]作词：某人\n[00:20]第二句")
+        check("lrc keeps only timed lines", lyrics.count == 2)
+        check("lrc drops credit lines", !lyrics.contains { $0.text.hasPrefix("作词") })
+        check("lrc sorts by time", lyrics.first?.text == "第一句"
+              && abs((lyrics.first?.time ?? 0) - 12.5) < 0.001)
+        check("lrc keeps the last line", lyrics.last?.text == "第二句")
+
+        let flow = MusicFlowView(frame: NSRect(x: 0, y: 0, width: 840, height: 30))
+        flow.configure(playlist: queue, playingIndex: 1)
+        check("flow adopts the playing index", flow.playingIndex == 1)
+        flow.setElapsed(42)
+        flow.showTransient("自检")
+        flow.suspend()
+        check("flow survives suspend", flow.playingIndex == 1)
+
+        // Sleeve geometry: 12 tracks, the sixth is selected.
+        let geometry = MusicFlowView(frame: NSRect(x: 0, y: 0, width: 840, height: 30))
+        var fan = Playlist(id: "queue", uid: "", title: "演示", coverURL: "", tracks: [])
+        fan.tracks = (0..<12).map { index in
+            Track(id: "s\(index)", title: "Track \(index)", artist: "Artist",
+                  album: "", coverURL: "", duration: 210, index: index)
+        }
+        fan.currentID = "s5"
+        geometry.configure(playlist: fan, playingIndex: 5)
+        geometry.layoutSubtreeIfNeeded()
+        check("flow lays out the sleeve fan", geometry.debugVisibleSleeveCount >= 7)
+        let left = geometry.debugSleeveCenterX(for: 4)
+        let middle = geometry.debugSleeveCenterX(for: 5)
+        let right = geometry.debugSleeveCenterX(for: 6)
+        check("selected sleeve sits between its neighbours",
+              left != nil && middle != nil && right != nil
+              && left! < middle! && middle! < right!)
+        check("the fan is anchored right of the info panel", (middle ?? 0) > 400)
+
+        // Settings window: every pane (including the new music tab) must fit.
+        let preferences = PreferencesWindowController()
+        if let window = preferences.window, let root = window.contentView {
+            window.layoutIfNeeded()
+            let heights = preferences.debugPaneFittingHeights
+            let available = root.bounds.height - 60
+            check("settings window builds every pane", heights.count == 5)
+            check("music pane fits the settings window", (heights.count == 5 ? heights[3] : .infinity) <= available)
+            check("every pane fits the settings window", heights.allSatisfy { $0 <= available })
+        } else {
+            check("settings window builds", false)
+        }
+        preferences.close()
 
         let previousOnChange = AppSettings.shared.onChange
         var notifications = 0

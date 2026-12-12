@@ -30,9 +30,16 @@
 	<string>用于显示当前所在地的天气。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于显示当前所在地的天气。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>TouchBarPal — clipboard history and app launcher for the Touch Bar</string>
+	<string>TouchBarPal — clipboard history, app launcher and music flow for the Touch Bar</string>
 </dict>
 </plist>

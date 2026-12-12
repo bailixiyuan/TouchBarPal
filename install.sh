@@ -37,5 +37,6 @@ xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 open "$DEST"
 echo
 echo "已安装并启动。"
-echo "菜单栏会出现一个 Touch Bar 图标；Touch Bar 上会出现「剪贴板」「应用」和最近使用的 App。"
+echo "菜单栏会出现一个 Touch Bar 图标；Touch Bar 上会出现「剪贴板」「音乐」等入口和最近使用的 App。"
 echo "首次点击剪贴板记录时，请在「系统设置 › 隐私与安全性 › 辅助功能」中授权，才能自动粘贴。"
+echo "音乐页需要网易云音乐以调试端口启动：设置 › 音乐 里可一键重启。"

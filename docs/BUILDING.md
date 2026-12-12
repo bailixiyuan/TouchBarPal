@@ -24,6 +24,10 @@ cd TouchBarPal
 
 产物：`.build/TouchBarPal.app`。
 
+`build.sh` 会把 `Resources/nowplaying/`（读取系统 Now Playing 的 Perl 脚本与
+BSD-3-Clause 的 `MediaRemoteMini.dylib`）复制进 App 的 `Contents/Resources`；
+音乐页的 `QuartzCore` / `CoreImage` 也在编译参数里显式链接。
+
 发布用 Universal 2：
 
 ```bash
@@ -40,7 +44,7 @@ pkill -x TouchBarPal; sleep 2
 TBP_START_PAGE=clip .build/TouchBarPal.app/Contents/MacOS/TouchBarPal
 ```
 
-`TBP_START_PAGE` 可取 `main`、`clip`、`apps`、`phrases`、`pets`、`shortcuts`。
+`TBP_START_PAGE` 可取 `main`、`clip`、`apps`、`phrases`、`pets`、`shortcuts`、`music`。
 
 其它调试变量：
 
@@ -49,6 +53,20 @@ TBP_START_PAGE=clip .build/TouchBarPal.app/Contents/MacOS/TouchBarPal
 | `TBP_IMPORT_PET=<folder>` | 启动时导入并选中一只宠物 |
 | `TBP_TYPE_DEMO=<text>` | 启动后向当前 App 输入文本 |
 | `TBP_PET_STRESS=1` | 宠物压力测试 |
+| `TBP_MUSIC_DEMO=1` | 音乐页用合成队列排版，不依赖网易云 |
+
+音乐页验收（不依赖网易云，只看封面流排版）：
+
+```bash
+TBP_START_PAGE=music TBP_MUSIC_DEMO=1 .build/TouchBarPal.app/Contents/MacOS/TouchBarPal
+```
+
+接真实播放队列时，需要网易云以调试端口启动：
+
+```bash
+open -n -a /Applications/NeteaseMusic.app --args --remote-debugging-port=9222
+curl -s http://127.0.0.1:9222/json/list | head
+```
 
 命令行辅助：
 
@@ -58,7 +76,16 @@ TBP_START_PAGE=clip .build/TouchBarPal.app/Contents/MacOS/TouchBarPal
 
 # 按标题执行一条快捷键
 .build/TouchBarPal.app/Contents/MacOS/TouchBarPal --press-shortcut "全部最小化"
+
+# 打印音乐页会读到的真实播放队列（需要网易云调试端口）
+.build/TouchBarPal.app/Contents/MacOS/TouchBarPal --dump-music-queue
+
+# 直接驱动网易云的播放/暂停按钮（验证播放链路）
+.build/TouchBarPal.app/Contents/MacOS/TouchBarPal --music-toggle
 ```
+
+`--dump-music-queue` 会输出队列首数、当前曲目并标 `▶`，末尾附带播放状态与队列版本号；
+端口没开时以退出码 2 结束并提示如何启动。
 
 ## 自检
 
