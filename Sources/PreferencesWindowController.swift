@@ -1,36 +1,70 @@
 import AppKit
 
-/// Main window: tabbed settings for the bar contents, quick phrases and the
-/// app's general options. Opened from the Dock icon / status menu.
+/// Main window: sidebar navigation on the left, scrolling card pages on the
+/// right. Opened from the Dock icon / status menu.
+///
+/// Layout rules live in `PrefMetrics` / `PrefFont`; this file only places
+/// controls. Every page is a scroll view so a taller page (music has twenty
+/// controls) never gets squeezed to fit a fixed window.
 final class PreferencesWindowController: NSWindowController,
                                         NSTableViewDataSource,
                                         NSTableViewDelegate,
                                         NSSearchFieldDelegate,
                                         NSWindowDelegate {
 
-    private enum Tab: Int {
-        case bar = 0
-        case phrases = 1
-        case monitors = 2
-        case music = 3
-        case general = 4
+    private enum Tab: Int, CaseIterable {
+        case bar, phrases, monitors, music, general
+
+        var title: String {
+            switch self {
+            case .bar: return "工具栏"
+            case .phrases: return "快捷输入"
+            case .monitors: return "监控"
+            case .music: return "音乐"
+            case .general: return "通用"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .bar: return "rectangle.split.3x1"
+            case .phrases: return "text.cursor"
+            case .monitors: return "gauge"
+            case .music: return "music.note"
+            case .general: return "gearshape"
+            }
+        }
     }
 
-    private let tabControl = NSSegmentedControl(
-        labels: ["工具栏", "快捷输入", "监控", "音乐", "通用"],
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
-    )
-    private let content = NSView()
+    /// One built page: the container shown inside the window plus the stack
+    /// that carries the content, kept so the self-test can measure it.
+    private struct Page {
+        let container: NSView
+        let column: NSView
+    }
 
-    /// Self-test hook: how tall each tab's content wants to be, so a pane that
-    /// outgrows the window is caught before it ships and clips its controls.
+    // Shell
+    private let sidebar = SidebarView()
+    private let content = PageBackgroundView()
+    private var panes: [NSView] = []
+    private var pageColumns: [NSView] = []
+    private var currentTab: Tab = .bar
+
+    /// Self-test hook: how tall each tab's content wants to be. Pages scroll,
+    /// so this is a sanity measure (no NaN, nothing absurd) rather than a
+    /// hard "must fit the window" gate.
     var debugPaneFittingHeights: [CGFloat] {
         window?.contentView?.layoutSubtreeIfNeeded()
-        return panes.map { pane in
-            pane.layoutSubtreeIfNeeded()
-            return pane.fittingSize.height
+        return pageColumns.map { column in
+            column.layoutSubtreeIfNeeded()
+            return column.frame.height
+        }
+    }
+
+    /// Self-test hook: every page must be scrollable.
+    var debugPaneScrollViewCount: Int {
+        panes.reduce(0) { total, pane in
+            total + pane.subviews.filter { $0 is NSScrollView }.count
         }
     }
 
@@ -53,21 +87,24 @@ final class PreferencesWindowController: NSWindowController,
 
     private var rows: [AppEntry] = []
     private var query = ""
-    private var panes: [NSView] = []
     private let loginItem = LoginItem()
 
     // MARK: - Init
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 660),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(origin: .zero, size: PrefMetrics.windowSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "TouchBarPal 设置"
-        window.minSize = NSSize(width: 620, height: 520)
+        window.minSize = PrefMetrics.windowMinimum
         window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = PrefColor.pageBackground(window.effectiveAppearance)
 
         super.init(window: window)
         window.delegate = self
@@ -98,53 +135,165 @@ final class PreferencesWindowController: NSWindowController,
 
     private func buildInterface(in window: NSWindow) {
         guard let root = window.contentView else { return }
+        root.wantsLayer = true
 
-        tabControl.target = self
-        tabControl.action = #selector(tabChanged)
-        tabControl.translatesAutoresizingMaskIntoConstraints = false
-
-        content.translatesAutoresizingMaskIntoConstraints = false
-
-        panes = [makeBarPane(), makePhrasesPane(), makeMonitorsPane(), makeMusicPane(), makeGeneralPane()]
-        for pane in panes {
-            pane.translatesAutoresizingMaskIntoConstraints = false
-            pane.isHidden = true
-            content.addSubview(pane)
-            NSLayoutConstraint.activate([
-                pane.topAnchor.constraint(equalTo: content.topAnchor),
-                pane.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-                pane.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-                pane.trailingAnchor.constraint(equalTo: content.trailingAnchor)
-            ])
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.configure(items: Tab.allCases.map { ($0.title, $0.symbol) })
+        sidebar.onSelect = { [weak self] index in
+            guard let self, let tab = Tab(rawValue: index) else { return }
+            self.select(tab)
         }
 
-        root.addSubview(tabControl)
-        root.addSubview(content)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(sidebar)
+
+        let divider = HairlineView(.vertical)
+        divider.alphaValue = 0.8
+        root.addSubview(divider)
         NSLayoutConstraint.activate([
-            tabControl.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
-            tabControl.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            tabControl.widthAnchor.constraint(equalToConstant: 470),
-            content.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 12),
-            content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            content.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20)
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: root.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        ])
+
+        root.addSubview(content)
+
+        let pages = [makeBarPane(), makePhrasesPane(), makeMonitorsPane(),
+                     makeMusicPane(), makeGeneralPane()]
+        panes.removeAll()
+        pageColumns.removeAll()
+        for page in pages {
+            let container = page.container
+            container.translatesAutoresizingMaskIntoConstraints = false
+            container.isHidden = true
+            content.addSubview(container)
+            NSLayoutConstraint.activate([
+                container.topAnchor.constraint(equalTo: content.topAnchor),
+                container.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                container.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                container.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+            ])
+            panes.append(container)
+            pageColumns.append(page.column)
+        }
+
+        NSLayoutConstraint.activate([
+            sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: PrefMetrics.sidebarWidth),
+
+            content.topAnchor.constraint(equalTo: root.topAnchor),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor)
         ])
     }
 
-    private func makeBarPane() -> NSView {
-        let pane = NSView()
+    /// Wraps a header and a list of blocks into a scrolling page whose content
+    /// column is centred and capped at `PrefMetrics.contentMaxWidth`.
+    /// Pages are content-sized: blocks keep their intrinsic height and the
+    /// document only grows to the viewport when the content is shorter. No
+    /// block is ever stretched, which is what keeps rows at a fixed 44 pt.
+    /// Pages are content-sized: blocks are chained by explicit constraints, so
+    /// a row can never be stretched by leftover window height. The chain's
+    /// bottom pin is only 750, which lets it give way when the page is shorter
+    /// than the viewport and leaves the slack below the last card.
+    private func makePage(header: PageHeaderView, blocks: [NSView]) -> Page {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.scrollerStyle = .overlay
+        scroll.automaticallyAdjustsContentInsets = false
 
-        let heading = NSTextField(labelWithString: "Touch Bar 上显示哪些 App")
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+
+        let column = FlippedView()
+        column.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(column)
+        scroll.documentView = document
+
+        let all = [header] + blocks
+        column.setContentHuggingPriority(.required, for: .vertical)
+        var previous: NSView?
+        for block in all {
+            block.translatesAutoresizingMaskIntoConstraints = false
+            column.addSubview(block)
+            block.setContentHuggingPriority(.required, for: .vertical)
+            block.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            if let previous {
+                block.topAnchor.constraint(equalTo: previous.bottomAnchor,
+                                           constant: PrefMetrics.blockGap).isActive = true
+            } else {
+                block.topAnchor.constraint(equalTo: column.topAnchor).isActive = true
+            }
+            previous = block
+        }
+        guard let last = previous else { return Page(container: NSView(), column: column) }
+        last.bottomAnchor.constraint(equalTo: column.bottomAnchor).isActive = true
+
+        // The content column fills the pane up to the max width, then centres.
+        let fill = column.widthAnchor.constraint(equalTo: document.widthAnchor,
+                                                 constant: -(PrefMetrics.pageSide * 2))
+        fill.priority = .defaultHigh
+
+        // A required lower bound, not an equality: the document is exactly
+        // as tall as max(content, viewport) and the column keeps its own
+        // content height, so nothing can be stretched.
+        let pin = document.bottomAnchor.constraint(greaterThanOrEqualTo: column.bottomAnchor,
+                                                   constant: PrefMetrics.pageBottom)
+
+        let prefer = column.widthAnchor.constraint(equalToConstant: PrefMetrics.contentMaxWidth)
+        prefer.priority = .defaultLow
+        prefer.isActive = true
+
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            document.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
+
+            column.topAnchor.constraint(equalTo: document.topAnchor, constant: PrefMetrics.pageTop),
+            column.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor,
+                                            constant: PrefMetrics.pageSide),
+            column.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor,
+                                             constant: -PrefMetrics.pageSide),
+            column.widthAnchor.constraint(greaterThanOrEqualToConstant: 420),
+            column.widthAnchor.constraint(lessThanOrEqualToConstant: PrefMetrics.contentMaxWidth),
+            pin,
+            fill
+        ])
+
+        let container = NSView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            // Start below the transparent titlebar so scrolled cards never
+            // run into the window's top edge.
+            scroll.topAnchor.constraint(equalTo: container.topAnchor,
+                                        constant: PrefMetrics.pageTitleBarInset),
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        return Page(container: container, column: column)
+    }
+
+    private func makeBarPane() -> Page {
+        let header = PageHeaderView(
+            title: "工具栏",
+            subtitle: "决定 Touch Bar 主条上出现哪些 App。改动会立刻生效，不需要重启。"
+        )
 
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
-
-        hintLabel.textColor = .secondaryLabelColor
-        hintLabel.font = .systemFont(ofSize: 12)
-
-        searchField.placeholderString = "搜索 App"
-        searchField.delegate = self
+        modeControl.controlSize = .regular
+        modeControl.widthAnchor.constraint(equalToConstant: 220).isActive = true
 
         countStepper.minValue = 1
         countStepper.maxValue = Double(AppSettings.maximumRecentLimit)
@@ -152,12 +301,40 @@ final class PreferencesWindowController: NSWindowController,
         countStepper.valueWraps = false
         countStepper.target = self
         countStepper.action = #selector(countChanged)
-        countLabel.font = .systemFont(ofSize: 12)
-        countLabel.textColor = .secondaryLabelColor
 
+        countLabel.font = PrefFont.value
+        countLabel.textColor = .secondaryLabelColor
+        countLabel.alignment = .right
+        countLabel.widthAnchor.constraint(equalToConstant: 28).isActive = true
+
+        let countStack = NSStackView(views: [countLabel, countStepper])
+        countStack.orientation = .horizontal
+        countStack.alignment = .centerY
+        countStack.spacing = PrefMetrics.controlGap
+
+        clearHistoryButton.bezelStyle = .rounded
+        clearHistoryButton.controlSize = .regular
+
+        let settingsCard = CardView(rows: [
+            SettingsRow(title: "显示方式", accessory: modeControl),
+            SettingsRow(title: "最近使用数量", accessory: countStack),
+            SettingsRow(title: "剪贴板历史", accessory: clearHistoryButton, showsSeparator: false)
+        ])
+
+        hintLabel.font = PrefFont.footnote
+        hintLabel.textColor = .secondaryLabelColor
+
+        searchField.placeholderString = "搜索 App"
+        searchField.delegate = self
+        searchField.widthAnchor.constraint(equalToConstant: 240).isActive = true
+
+        table.style = .plain
         table.headerView = nil
         table.rowHeight = 40
-        table.usesAlternatingRowBackgroundColors = true
+        table.intercellSpacing = NSSize(width: 8, height: 0)
+        table.usesAlternatingRowBackgroundColors = false
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .regular
         table.allowsMultipleSelection = false
         table.dataSource = self
         table.delegate = self
@@ -169,62 +346,54 @@ final class PreferencesWindowController: NSWindowController,
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.borderType = .bezelBorder
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
 
         let enableAll = NSButton(title: "全部启用", target: self, action: #selector(enableAll))
         let disableAll = NSButton(title: "全部停用", target: self, action: #selector(disableAll))
         let refresh = NSButton(title: "刷新列表", target: self, action: #selector(refreshList))
-        for button in [enableAll, disableAll, refresh, clearHistoryButton] {
+        for button in [enableAll, disableAll, refresh] {
             button.bezelStyle = .rounded
+            button.controlSize = .regular
         }
-
-        let countStack = NSStackView(views: [countLabel, countStepper])
-        countStack.orientation = .horizontal
-        countStack.spacing = 6
-
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let buttonStack = NSStackView(views: [countStack, spacer, clearHistoryButton, enableAll, disableAll, refresh])
-        buttonStack.orientation = .horizontal
-        buttonStack.spacing = 6
+        let buttonRow = NSStackView(views: [enableAll, disableAll, refresh, spacer])
+        buttonRow.orientation = .horizontal
+        buttonRow.alignment = .centerY
+        buttonRow.spacing = PrefMetrics.itemGap
 
-        let stack = NSStackView(views: [heading, modeControl, hintLabel, searchField, scrollView, buttonStack])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(stack)
+        let listStack = NSStackView(views: [scrollView, buttonRow])
+        listStack.orientation = .vertical
+        listStack.alignment = .leading
+        listStack.spacing = 10
+        scrollView.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        buttonRow.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        scrollView.setContentHuggingPriority(.init(rawValue: 1), for: .vertical)
 
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: pane.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-            modeControl.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            hintLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            searchField.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            scrollView.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 150),
-            buttonStack.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
-        return pane
+        let listCard = CardView(content: listStack, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+        scrollView.heightAnchor.constraint(equalToConstant: 260).isActive = true
+
+        let searchRow = NSStackView(views: [searchField, NSView()])
+        searchRow.orientation = .horizontal
+        searchRow.alignment = .centerY
+
+        return makePage(header: header,
+                        blocks: [settingsCard, hintLabel, searchRow, listCard])
     }
 
-    private func makePhrasesPane() -> NSView {
-        let pane = NSView()
-
-        let heading = NSTextField(labelWithString: "快捷输入短语")
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
-
-        let hint = NSTextField(
-            wrappingLabelWithString: "这些短语会出现在 Touch Bar 的「快捷输入」页，点一下即输入到当前 App。拖动可调整顺序。"
+    private func makePhrasesPane() -> Page {
+        let header = PageHeaderView(
+            title: "快捷输入",
+            subtitle: "这些短语会出现在 Touch Bar 的「快捷输入」页，点一下即输入到当前 App。"
         )
-        hint.textColor = .secondaryLabelColor
-        hint.font = .systemFont(ofSize: 12)
 
+        phraseTable.style = .plain
         phraseTable.headerView = nil
-        phraseTable.rowHeight = 28
-        phraseTable.usesAlternatingRowBackgroundColors = true
+        phraseTable.rowHeight = 32
+        phraseTable.intercellSpacing = NSSize(width: 8, height: 0)
+        phraseTable.usesAlternatingRowBackgroundColors = false
+        phraseTable.backgroundColor = .clear
         phraseTable.allowsMultipleSelection = false
         phraseTable.dataSource = self
         phraseTable.delegate = self
@@ -236,9 +405,11 @@ final class PreferencesWindowController: NSWindowController,
         phraseScroll.documentView = phraseTable
         phraseScroll.hasVerticalScroller = true
         phraseScroll.autohidesScrollers = true
-        phraseScroll.borderType = .bezelBorder
+        phraseScroll.drawsBackground = false
+        phraseScroll.borderType = .noBorder
 
         phraseField.placeholderString = "输入一条短语，按回车或点「添加」"
+        phraseField.font = PrefFont.rowTitle
         phraseField.target = self
         phraseField.action = #selector(addPhrase)
 
@@ -247,99 +418,85 @@ final class PreferencesWindowController: NSWindowController,
         let deleteButton = NSButton(title: "删除所选", target: self, action: #selector(deletePhrase))
         for button in [addButton, updateButton, deleteButton] {
             button.bezelStyle = .rounded
+            button.controlSize = .regular
         }
 
-        let addStack = NSStackView(views: [phraseField, addButton])
-        addStack.orientation = .horizontal
-        addStack.spacing = 6
+        let addRow = NSStackView(views: [phraseField, addButton])
+        addRow.orientation = .horizontal
+        addRow.alignment = .centerY
+        addRow.spacing = PrefMetrics.itemGap
+        addButton.setContentHuggingPriority(.required, for: .horizontal)
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let buttonStack = NSStackView(views: [spacer, deleteButton, updateButton])
-        buttonStack.orientation = .horizontal
-        buttonStack.spacing = 6
+        let actionRow = NSStackView(views: [spacer, updateButton, deleteButton])
+        actionRow.orientation = .horizontal
+        actionRow.alignment = .centerY
+        actionRow.spacing = PrefMetrics.itemGap
 
-        let stack = NSStackView(views: [heading, hint, phraseScroll, addStack, buttonStack])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(stack)
+        let listStack = NSStackView(views: [phraseScroll, addRow, actionRow])
+        listStack.orientation = .vertical
+        listStack.alignment = .leading
+        listStack.spacing = 10
+        for row in [phraseScroll, addRow, actionRow] as [NSView] {
+            row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        }
+        phraseScroll.setContentHuggingPriority(.init(rawValue: 1), for: .vertical)
+        phraseScroll.heightAnchor.constraint(equalToConstant: 420).isActive = true
 
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: pane.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-            hint.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            phraseScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            phraseScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
-            addStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            buttonStack.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
-        return pane
+        let listCard = CardView(content: listStack,
+                                insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+
+        return makePage(header: header, blocks: [listCard])
     }
 
-    private func makeMonitorsPane() -> NSView {
-        let pane = NSView()
-
-        let heading = NSTextField(labelWithString: "主条上的监控")
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
-
-        let hint = NSTextField(wrappingLabelWithString:
-            "监控项显示在主条的快捷入口右侧，勾选即显示。CPU / 内存每 2 秒刷新，天气每 15 分钟刷新。"
+    private func makeMonitorsPane() -> Page {
+        let header = PageHeaderView(
+            title: "监控",
+            subtitle: "监控项显示在主条的快捷入口右侧。CPU / 内存每 2 秒刷新，天气每 15 分钟刷新。"
         )
-        hint.textColor = .secondaryLabelColor
-        hint.font = .systemFont(ofSize: 12)
 
         for box in [weatherCheck, batteryCheck, cpuCheck, memoryCheck] {
             box.target = self
             box.action = #selector(monitorToggled)
         }
 
-        let cityLabel = NSTextField(labelWithString: "天气城市")
-        cityLabel.font = .systemFont(ofSize: 12)
+        let monitorCard = CardView(rows: [
+            SettingsRow(title: "天气", detail: "当前城市与温度，显示在主条右侧", accessory: weatherCheck),
+            SettingsRow(title: "电池电量", detail: "当前电量与充电状态", accessory: batteryCheck),
+            SettingsRow(title: "CPU 占用", accessory: cpuCheck),
+            SettingsRow(title: "内存占用", accessory: memoryCheck, showsSeparator: false)
+        ])
+
         cityField.placeholderString = "如：上海 / Tokyo"
         cityField.stringValue = AppSettings.shared.cityName
+        cityField.font = PrefFont.rowTitle
         cityField.target = self
         cityField.action = #selector(saveCity)
+        cityField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
 
         let saveButton = NSButton(title: "保存城市", target: self, action: #selector(saveCity))
         let locateButton = NSButton(title: "自动定位", target: self, action: #selector(locateMe))
         for button in [saveButton, locateButton] {
             button.bezelStyle = .rounded
+            button.controlSize = .regular
         }
 
         let cityStack = NSStackView(views: [cityField, saveButton, locateButton])
         cityStack.orientation = .horizontal
-        cityStack.spacing = 6
+        cityStack.alignment = .centerY
+        cityStack.spacing = PrefMetrics.controlGap
 
-        cityStatus.font = .systemFont(ofSize: 11)
+        let cityCard = CardView(rows: [
+            SettingsRow(title: "天气城市", detail: "输入城市名后回车，或让系统自动定位",
+                        accessory: cityStack, showsSeparator: false)
+        ])
+
+        cityStatus.font = PrefFont.footnote
         cityStatus.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [
-            heading, hint, weatherCheck, batteryCheck, cpuCheck, memoryCheck,
-            cityLabel, cityStack, cityStatus
-        ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: pane.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: pane.bottomAnchor),
-            hint.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            cityStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            cityField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220)
-        ])
-        return pane
+        return makePage(header: header, blocks: [monitorCard, cityCard, cityStatus])
     }
-
-    // MARK: - Music pane (ported from TouchFlow)
 
     /// One tunable number of the flow appearance.  Raw values double as the
     /// `NSSlider.tag`, so a single action handles every slider.
@@ -466,24 +623,17 @@ final class PreferencesWindowController: NSWindowController,
         }
     }
 
-    private func makeMusicPane() -> NSView {
-        let pane = NSView()
-
-        let heading = NSTextField(labelWithString: "音乐：网易云封面流")
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
-
-        let hint = NSTextField(wrappingLabelWithString:
-            "主条上的音符入口打开封面流：左右拖动选歌，轻点封面播放/暂停，"
-            + "点最左侧 × 回到主条。队列来自网易云本机调试端口 127.0.0.1:9222，"
-            + "需要网易云以调试模式运行。封面流来自 TouchFlow（NikoBuildNothing）。"
+    private func makeMusicPane() -> Page {
+        let header = PageHeaderView(
+            title: "音乐",
+            subtitle: "主条上的音符入口打开封面流：左右拖动选歌，轻点封面播放或暂停。"
+            + "队列来自网易云本机调试端口 127.0.0.1:9222。"
         )
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
 
         musicEnableCheck.target = self
         musicEnableCheck.action = #selector(musicEntryToggled)
 
-        musicStatus.font = .systemFont(ofSize: 11)
+        musicStatus.font = PrefFont.rowDetail
         musicStatus.textColor = .secondaryLabelColor
 
         musicStatusButton.target = self
@@ -494,77 +644,78 @@ final class PreferencesWindowController: NSWindowController,
         musicResetButton.action = #selector(musicReset)
         for button in [musicStatusButton, musicRestartButton, musicResetButton] {
             button.bezelStyle = .rounded
-            button.controlSize = .small
+            button.controlSize = .regular
         }
-        let statusRow = NSStackView(views: [musicStatusButton, musicRestartButton])
-        statusRow.orientation = .horizontal
-        statusRow.spacing = 8
 
-        let appearance = NSTextField(labelWithString: "外观")
-        appearance.font = .systemFont(ofSize: 12, weight: .semibold)
+        let connectionCard = CardView(rows: [
+            SettingsRow(title: "在主条上显示音乐入口", accessory: musicEnableCheck),
+            SettingsRow(title: "连接状态", detailView: musicStatus, accessory: musicStatusButton),
+            SettingsRow(title: "控制端口", detail: "网易云需要以调试模式运行才能被控制",
+                        accessory: musicRestartButton, showsSeparator: false)
+        ])
 
-        // Sliders and switches sit in two columns so the pane fits the window
-        // without a scroll view.
-        let sliderRows = MusicSlider.allCases.map { makeMusicSliderRow($0) }
-        let toggleRows: [NSView] = MusicToggle.allCases.map { spec in
+        // Sliders: two columns of label / slider / value cells.
+        let sliderCells = MusicSlider.allCases.map { makeMusicSliderCell($0) }
+        let sliderGrid = makeGrid(from: sliderCells, columns: 2)
+        let sliderCard = CardView(content: sliderGrid,
+                                  insets: NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16))
+
+        // Switches: two columns of checkboxes, same rhythm as the sliders.
+        let toggleCells: [NSView] = MusicToggle.allCases.map { spec in
             let box = NSButton(checkboxWithTitle: spec.title, target: self,
                                action: #selector(musicToggled(_:)))
             box.tag = spec.rawValue
-            box.font = .systemFont(ofSize: 12)
+            box.font = PrefFont.rowTitle
             musicToggles[spec] = box
             return box
         }
+        let toggleGrid = makeGrid(from: toggleCells, columns: 2)
+        let toggleCard = CardView(content: toggleGrid,
+                                  insets: NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16))
 
-        func paired(_ views: [NSView], spacing: CGFloat) -> [NSView] {
-            var output: [NSView] = []
-            var index = 0
-            while index < views.count {
-                if index + 1 < views.count {
-                    let pair = NSStackView(views: [views[index], views[index + 1]])
-                    pair.orientation = .horizontal
-                    pair.spacing = spacing
-                    pair.distribution = .fillEqually
-                    output.append(pair)
-                } else {
-                    output.append(views[index])
-                }
-                index += 2
-            }
-            return output
-        }
-
-        let sliderGrid = paired(sliderRows, spacing: 18)
-        let toggleGrid = paired(toggleRows, spacing: 18)
-        let resetRow = NSStackView(views: [musicResetButton])
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let resetRow = NSStackView(views: [musicResetButton, spacer])
         resetRow.orientation = .horizontal
+        resetRow.alignment = .centerY
 
-        let stack = NSStackView(views: [heading, hint, musicEnableCheck, musicStatus, statusRow,
-                                        appearance] + sliderGrid + toggleGrid + [resetRow])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 9
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: pane.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: pane.bottomAnchor),
-            hint.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
-        for row in sliderGrid + toggleGrid {
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-        return pane
+        return makePage(header: header,
+                        blocks: [connectionCard,
+                                 SectionLabel("封面流外观"),
+                                 sliderCard,
+                                 SectionLabel("显示选项"),
+                                 toggleCard,
+                                 resetRow])
     }
 
-    private func makeMusicSliderRow(_ spec: MusicSlider) -> NSView {
+    /// Lays `views` out in a fixed-column grid; the last row may be short.
+    private func makeGrid(from views: [NSView], columns: Int) -> NSGridView {
+        var gridRows: [[NSView]] = []
+        var index = 0
+        while index < views.count {
+            var row = Array(views[index..<min(index + columns, views.count)])
+            while row.count < columns { row.append(NSGridCell.emptyContentView) }
+            gridRows.append(row)
+            index += columns
+        }
+        let grid = NSGridView(views: gridRows)
+        grid.rowSpacing = 10
+        grid.columnSpacing = 20
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.column(at: 0).xPlacement = .fill
+        if columns > 1, grid.numberOfColumns > 1 {
+            grid.column(at: 1).xPlacement = .fill
+        }
+        return grid
+    }
+
+    private func makeMusicSliderCell(_ spec: MusicSlider) -> NSView {
         let values = MusicSettingsStore.shared.values
+
         let label = NSTextField(labelWithString: spec.title)
-        label.font = .systemFont(ofSize: 12)
+        label.font = PrefFont.rowDetail
+        label.textColor = .secondaryLabelColor
         label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        label.widthAnchor.constraint(equalToConstant: 84).isActive = true
 
         let slider = NSSlider(value: spec.value(from: values),
                               minValue: spec.range.lowerBound,
@@ -575,131 +726,194 @@ final class PreferencesWindowController: NSWindowController,
         slider.controlSize = .small
 
         let value = NSTextField(labelWithString: spec.format(spec.value(from: values)))
-        value.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        value.font = PrefFont.value
         value.textColor = .secondaryLabelColor
         value.alignment = .right
-        value.widthAnchor.constraint(equalToConstant: 54).isActive = true
+        value.widthAnchor.constraint(equalToConstant: 52).isActive = true
 
         musicSliderRows[spec] = (slider, value)
+
         let row = NSStackView(views: [label, slider, value])
         row.orientation = .horizontal
-        row.spacing = 6
-        return row
+        row.alignment = .centerY
+        row.spacing = PrefMetrics.controlGap
+
+        let cell = NSStackView(views: [label, row])
+        cell.orientation = .vertical
+        cell.alignment = .leading
+        cell.spacing = 1
+        cell.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
+        return cell
     }
 
-    private func makeGeneralPane() -> NSView {
-        let pane = NSView()
-
-        let heading = NSTextField(labelWithString: "通用")
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+    private func makeGeneralPane() -> Page {
+        let header = PageHeaderView(
+            title: "通用",
+            subtitle: "启动、宠物、粘贴授权与诊断工具。"
+        )
 
         loginCheckbox.target = self
         loginCheckbox.action = #selector(toggleLogin)
 
         petCheckbox.target = self
         petCheckbox.action = #selector(petToggled)
-        petPopup.target = self
-        petPopup.action = #selector(petChosen)
+
+        petWallCheckbox.target = self
+        petWallCheckbox.action = #selector(petWallToggled)
+
+        let startupCard = CardView(rows: [
+            SettingsRow(title: "登录时自动启动", detail: "开机后在后台常驻，随时可以呼出",
+                        accessory: loginCheckbox),
+            SettingsRow(title: "显示宠物", detail: "顶层动画浮在主条上方",
+                        accessory: petCheckbox),
+            SettingsRow(title: "宠物墙", detail: "在主条上保留一键换宠物的入口",
+                        accessory: petWallCheckbox, showsSeparator: false)
+        ])
+
+        petPicker.onPick = { [weak self] asset in
+            self?.petSelected(asset)
+        }
+
         petImportButton.target = self
         petImportButton.action = #selector(importPet)
         petDeleteButton.target = self
         petDeleteButton.action = #selector(deletePet)
         petImportButton.bezelStyle = .rounded
         petDeleteButton.bezelStyle = .rounded
-        let petRow = NSStackView(views: [petCheckbox, petPopup, petImportButton, petDeleteButton])
-        petRow.orientation = .horizontal
-        petRow.spacing = 8
+        petImportButton.controlSize = .regular
+        petDeleteButton.controlSize = .regular
 
-        let petHint = NSTextField(wrappingLabelWithString:
-            "宠物以顶层动画浮在主条上方。可导入 Codex 宠物文件夹（pet.json + 8 列、至少 9 行的透明精灵图）。"
+        let petSpacer = NSView()
+        petSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let petFooter = NSStackView(views: [petImportButton, petDeleteButton, petSpacer])
+        petFooter.orientation = .horizontal
+        petFooter.alignment = .centerY
+        petFooter.spacing = PrefMetrics.itemGap
+
+        let petBody = NSStackView(views: [SectionLabel("宠物形象"), petPicker, petFooter])
+        petBody.orientation = .vertical
+        petBody.alignment = .leading
+        petBody.spacing = 10
+        petPicker.widthAnchor.constraint(equalTo: petBody.widthAnchor).isActive = true
+        petFooter.widthAnchor.constraint(equalTo: petBody.widthAnchor).isActive = true
+
+        let petCard = CardView(content: petBody,
+                               insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
+
+        let petHint = makeFootnote(
+            "可导入 Codex 宠物文件夹（pet.json + 8 列、至少 9 行的透明精灵图）。"
         )
-        petHint.font = .systemFont(ofSize: 12)
-        petHint.textColor = .secondaryLabelColor
 
-        accessibilityLabel.font = .systemFont(ofSize: 12)
+        accessibilityLabel.font = PrefFont.rowDetail
         accessibilityLabel.textColor = .secondaryLabelColor
+        accessibilityLabel.lineBreakMode = .byTruncatingTail
 
-        let accessButton = NSButton(title: "打开辅助功能设置", target: self, action: #selector(openAccessibility))
+        let accessButton = NSButton(title: "打开辅助功能设置", target: self,
+                                    action: #selector(openAccessibility))
+        accessButton.bezelStyle = .rounded
+        accessButton.controlSize = .regular
+
+        let privacyCard = CardView(rows: [
+            SettingsRow(title: "自动粘贴",
+                        detailView: accessibilityLabel,
+                        accessory: accessButton,
+                        showsSeparator: false)
+        ])
+
         let helpButton = NSButton(title: "使用说明", target: self, action: #selector(showHelp))
         let diagnosticsButton = NSButton(title: "诊断信息", target: self, action: #selector(showDiagnostics))
-        let customizeButton = NSButton(title: "自定义 Touch Bar", target: self, action: #selector(customizeTouchBar))
-        for button in [accessButton, helpButton, diagnosticsButton, customizeButton] {
+        let customizeButton = NSButton(title: "自定义 Touch Bar", target: self,
+                                       action: #selector(customizeTouchBar))
+        for button in [helpButton, diagnosticsButton, customizeButton] {
             button.bezelStyle = .rounded
+            button.controlSize = .regular
+        }
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let toolRow = NSStackView(views: [helpButton, diagnosticsButton, customizeButton, spacer])
+        toolRow.orientation = .horizontal
+        toolRow.alignment = .centerY
+        toolRow.spacing = PrefMetrics.itemGap
+
+        let about = makeFootnote(
+            "TouchBarPal 是一款全局 Touch Bar 工具：剪贴板历史、快捷输入和 App 启动器。\n"
+            + "点工具条最左侧的 × 只会把它收起到 Control Strip，可从这里的开关或 Control Strip 恢复。"
+        )
+
+        return makePage(header: header,
+                        blocks: [startupCard, petCard, petHint, privacyCard, toolRow, about])
+    }
+
+    // MARK: - Tabs
+
+    /// Self-test / screenshot hook: switch pages without a mouse.
+    func debugSelectTab(_ index: Int) {
+        guard let tab = Tab(rawValue: index) else { return }
+        select(tab)
+    }
+
+    private func select(_ tab: Tab) {
+        currentTab = tab
+        sidebar.selectedIndex = tab.rawValue
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        for (index, pane) in panes.enumerated() {
+            if index == tab.rawValue {
+                pane.isHidden = false
+                pane.alphaValue = reduceMotion ? 1 : 0
+            } else {
+                pane.isHidden = true
+                pane.alphaValue = 1
+            }
+        }
+        if !reduceMotion, tab.rawValue < panes.count {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.allowsImplicitAnimation = true
+                panes[tab.rawValue].animator().alphaValue = 1
+            }
         }
 
-        let accessStack = NSStackView(views: [accessibilityLabel, accessButton])
-        accessStack.orientation = .horizontal
-        accessStack.spacing = 10
+        syncControls()
+        if tab == .music { musicRefreshStatus() }
+    }
 
-        let buttonStack = NSStackView(views: [helpButton, diagnosticsButton, customizeButton])
-        buttonStack.orientation = .horizontal
-        buttonStack.spacing = 8
+    // MARK: - Controls
 
-        let about = NSTextField(wrappingLabelWithString:
-            "TouchBarPal 是一款全局 Touch Bar 工具：剪贴板历史、快捷输入和 App 启动器。\n" +
-            "点工具条最左侧的 × 只会把它收起到 Control Strip，可从这里的开关或 Control Strip 恢复。"
-        )
-        about.font = .systemFont(ofSize: 12)
-        about.textColor = .secondaryLabelColor
-
-        let stack = NSStackView(views: [heading, loginCheckbox, petRow, petHint, accessStack, buttonStack, about])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: pane.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: pane.bottomAnchor),
-            about.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            petHint.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
-        return pane
+    /// Toggle switch, the modern replacement for a bare checkbox.
+    private static func makeSwitch() -> NSButton {
+        let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        button.setButtonType(.switch)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        return button
     }
 
     private let phraseTable = NSTableView()
     private let phraseScroll = NSScrollView()
     private let phraseField = NSTextField()
-    private let loginCheckbox = NSButton(checkboxWithTitle: "登录时自动启动", target: nil, action: nil)
-    private let petCheckbox = NSButton(checkboxWithTitle: "显示宠物", target: nil, action: nil)
-    private let petPopup = NSPopUpButton()
+    private let loginCheckbox = PreferencesWindowController.makeSwitch()
+    private let petCheckbox = PreferencesWindowController.makeSwitch()
+    private let petWallCheckbox = PreferencesWindowController.makeSwitch()
+    private let petPicker = PetPickerView()
     private let petImportButton = NSButton(title: "导入…", target: nil, action: nil)
     private let petDeleteButton = NSButton(title: "删除", target: nil, action: nil)
-    private let weatherCheck = NSButton(checkboxWithTitle: "天气", target: nil, action: nil)
-    private let batteryCheck = NSButton(checkboxWithTitle: "电池电量", target: nil, action: nil)
-    private let cpuCheck = NSButton(checkboxWithTitle: "CPU 占用", target: nil, action: nil)
-    private let memoryCheck = NSButton(checkboxWithTitle: "内存占用", target: nil, action: nil)
+    private let weatherCheck = PreferencesWindowController.makeSwitch()
+    private let batteryCheck = PreferencesWindowController.makeSwitch()
+    private let cpuCheck = PreferencesWindowController.makeSwitch()
+    private let memoryCheck = PreferencesWindowController.makeSwitch()
     private let cityField = NSTextField()
     private let cityStatus = NSTextField(labelWithString: "")
     private let accessibilityLabel = NSTextField(labelWithString: "")
 
     // Music tab
-    private let musicEnableCheck = NSButton(checkboxWithTitle: "在主条上显示音乐入口",
-                                            target: nil, action: nil)
+    private let musicEnableCheck = PreferencesWindowController.makeSwitch()
     private let musicStatus = NSTextField(labelWithString: "")
     private let musicStatusButton = NSButton(title: "刷新连接状态", target: nil, action: nil)
     private let musicRestartButton = NSButton(title: "以调试模式重启网易云", target: nil, action: nil)
     private let musicResetButton = NSButton(title: "恢复外观默认", target: nil, action: nil)
     private var musicSliderRows: [MusicSlider: (slider: NSSlider, value: NSTextField)] = [:]
     private var musicToggles: [MusicToggle: NSButton] = [:]
-
-    // MARK: - Tabs
-
-    @objc private func tabChanged() {
-        select(Tab(rawValue: tabControl.selectedSegment) ?? .bar)
-    }
-
-    private func select(_ tab: Tab) {
-        tabControl.selectedSegment = tab.rawValue
-        for (index, pane) in panes.enumerated() {
-            pane.isHidden = index != tab.rawValue
-        }
-        syncControls()
-        if tab == .music { musicRefreshStatus() }
-    }
 
     // MARK: - Data
 
@@ -735,7 +949,7 @@ final class PreferencesWindowController: NSWindowController,
         let custom = AppSettings.shared.mode == .custom
         modeControl.selectedSegment = custom ? 1 : 0
         countStepper.integerValue = AppSettings.shared.recentLimit
-        countLabel.stringValue = "最近使用数量：\(AppSettings.shared.recentLimit)"
+        countLabel.stringValue = "\(AppSettings.shared.recentLimit)"
         countStepper.isHidden = custom
         countLabel.isHidden = custom
         clearHistoryButton.title = "清空剪贴板历史（\(ClipboardStore.shared.items.count)）"
@@ -765,7 +979,8 @@ final class PreferencesWindowController: NSWindowController,
 
         loginCheckbox.state = loginItem.isEnabled ? .on : .off
         petCheckbox.state = AppSettings.shared.showPet ? .on : .off
-        rebuildPetPopup()
+        petWallCheckbox.state = AppSettings.shared.showPetWall ? .on : .off
+        reloadPetPicker()
         accessibilityLabel.stringValue = AXIsProcessTrusted()
             ? "自动粘贴：已授权"
             : "自动粘贴：未授权（未授权时只复制，需手动按 ⌘V）"
@@ -843,41 +1058,34 @@ final class PreferencesWindowController: NSWindowController,
 
     // MARK: - Actions
 
+    @objc private func petWallToggled() {
+        AppSettings.shared.showPetWall = petWallCheckbox.state == .on
+    }
+
     @objc private func petToggled() {
         AppSettings.shared.showPet = petCheckbox.state == .on
-        petPopup.isEnabled = petCheckbox.state == .on
-        petDeleteButton.isEnabled = petCheckbox.state == .on && !PetLibrary.shared.selected().isBuiltIn
+        reloadPetPicker()
     }
 
-    private func rebuildPetPopup() {
+    /// Mirrors the installed pets into the tiled picker and marks the active
+    /// one. Dimmed while the pet overlay is switched off.
+    private func reloadPetPicker() {
+        petPicker.assets = PetLibrary.shared.pets
         let selected = PetLibrary.shared.selected()
-        petPopup.removeAllItems()
-        var seen: [String: Int] = [:]
-        for pet in PetLibrary.shared.pets {
-            seen[pet.name, default: 0] += 1
-            // Built-in and duplicate imported names need a distinguishing suffix.
-            let title: String
-            if pet.isBuiltIn {
-                title = "\(pet.name)（内置）"
-            } else if seen[pet.name, default: 0] > 1 {
-                title = "\(pet.name)（\(seen[pet.name] ?? 1)）"
-            } else {
-                title = pet.name
-            }
-            petPopup.addItem(withTitle: title)
-            petPopup.lastItem?.representedObject = pet.id
-        }
-        let index = petPopup.itemArray.firstIndex { ($0.representedObject as? String) == selected.id }
-        petPopup.selectItem(at: index ?? 0)
-        petPopup.isEnabled = AppSettings.shared.showPet
-        petDeleteButton.isEnabled = AppSettings.shared.showPet && !selected.isBuiltIn
+        petPicker.selectedID = selected.id
+        petPicker.alphaValue = AppSettings.shared.showPet ? 1 : 0.55
+        petDeleteButton.isEnabled = !selected.isBuiltIn
     }
 
-    @objc private func petChosen() {
-        guard let id = petPopup.selectedItem?.representedObject as? String,
-              let pet = PetLibrary.shared.asset(withID: id) else { return }
-        AppSettings.shared.selectedPetID = pet.id
-        petDeleteButton.isEnabled = !pet.isBuiltIn
+    /// Picking a tile both selects the pet and switches the overlay on, since
+    /// choosing one is the obvious way to ask for it to be shown.
+    private func petSelected(_ asset: PetAsset) {
+        AppSettings.shared.selectedPetID = asset.id
+        AppSettings.shared.showPet = true
+        petCheckbox.state = .on
+        petPicker.selectedID = asset.id
+        petPicker.alphaValue = 1
+        petDeleteButton.isEnabled = !asset.isBuiltIn
     }
 
     @objc private func importPet() {
@@ -893,7 +1101,7 @@ final class PreferencesWindowController: NSWindowController,
             AppSettings.shared.selectedPetID = pet.id
             AppSettings.shared.showPet = true
             petCheckbox.state = .on
-            rebuildPetPopup()
+            reloadPetPicker()
         } catch {
             let alert = NSAlert()
             alert.messageText = "导入失败"
@@ -908,7 +1116,7 @@ final class PreferencesWindowController: NSWindowController,
         do {
             try PetLibrary.shared.remove(selected)
             AppSettings.shared.selectedPetID = PetAsset.builtIn.id
-            rebuildPetPopup()
+            reloadPetPicker()
         } catch {
             let alert = NSAlert()
             alert.messageText = "删除失败"
@@ -1178,12 +1386,16 @@ final class PreferencesWindowController: NSWindowController,
 
     // MARK: - Window
 
-    func windowWillClose(_ notification: Notification) {
-        try? "closed \(Date())\n".write(toFile: "/tmp/tbp-window.log", atomically: true, encoding: .utf8)
+    /// A menu-bar app has no Dock presence, so a minimised settings window is
+    /// left without an app icon next to it. While this window exists the app
+    /// behaves like a regular app; closing it hands the Dock back.
+    override func showWindow(_ sender: Any?) {
+        NSApp.setActivationPolicy(.regular)
+        super.showWindow(sender)
     }
 
-    func windowDidMiniaturize(_ notification: Notification) {
-        try? "mini \(Date())\n".write(toFile: "/tmp/tbp-window.log", atomically: true, encoding: .utf8)
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -1203,19 +1415,21 @@ final class AppRowView: NSTableCellView {
 
         iconView.imageScaling = .scaleProportionallyDown
         nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.font = .systemFont(ofSize: 13)
+        nameLabel.font = PrefFont.rowTitle
+        nameLabel.textColor = .labelColor
 
         let stack = NSStackView(views: [checkbox, iconView, nameLabel])
         stack.orientation = .horizontal
-        stack.spacing = 8
+        stack.alignment = .centerY
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 26),
-            iconView.heightAnchor.constraint(equalToConstant: 26),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }

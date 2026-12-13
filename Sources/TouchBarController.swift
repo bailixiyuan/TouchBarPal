@@ -23,9 +23,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var items: [NSTouchBarItem.Identifier: NSTouchBarItem] = [:]
     private var mainBar: MainBarView?
     private var mainItem: NSCustomTouchBarItem?
-    private var recentButtons: [IconButton] {
-        mainBar?.appButtons ?? []
-    }
     private var clipboardScrubber: ClipboardScrubberView?
     private var phraseScrubber: QuickPhraseScrubberView?
     private var appScrubber: AppScrubberView?
@@ -36,7 +33,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var settingsWork: DispatchWorkItem?
     private var petWallSignature = ""
 
-    private let maxSlots = AppSettings.maximumRecentLimit
+    private let maxSlots = MainBarView.maximumBarApps
     private let scrubberWidth: CGFloat = 840
     private var slotCount = 0
     private lazy var placeholderIcon = blankIcon()
@@ -144,11 +141,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         main.weatherButton.target = self
         main.weatherButton.action = #selector(showWeatherDetail)
         main.pet.onPet = nil
-        for (index, button) in main.appButtons.enumerated() {
-            button.tag = index
-            button.target = self
-            button.action = #selector(launchRecent(_:))
-        }
+        main.onPickApp = { [weak self] index in self?.launchApp(at: index) }
         let mainItem = NSCustomTouchBarItem(identifier: ID.main)
         mainItem.view = main
         items[ID.main] = mainItem
@@ -274,6 +267,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// instead of rendering empty buttons.
     private func applyLayout() {
         let settings = AppSettings.shared
+        writeBarWidthLog()
 
         var monitors: [MainBarView.Monitor] = []
         if settings.showWeather, settings.weatherLatitude != nil { monitors.append(.weather) }
@@ -281,18 +275,29 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         if settings.showCPU { monitors.append(.cpu) }
         if settings.showMemory { monitors.append(.memory) }
 
-        // Monitor badges are wider than an icon, so measure how many app icons
-        // still fit instead of squeezing them into slivers.
-        let desired = min(AppCatalog.shared.barApps.count, maxSlots,
-                          mainBar?.appCapacity(for: monitors) ?? maxSlots)
+        // The app row scrolls, so every bar app is offered; the strip decides
+        // how many fit on screen and how far it can pan.
+        let desired = min(AppCatalog.shared.barApps.count, maxSlots)
 
-        let signature = "\(desired)|\(settings.showPet)|\(settings.selectedPetID)|\(monitors)|\(settings.showMusic)"
+        let signature = "\(desired)|\(settings.showPet)|\(settings.selectedPetID)|\(monitors)"
+            + "|\(settings.showMusic)|\(settings.showPetWall)"
         guard signature != layoutSignature else { return }
         layoutSignature = signature
         slotCount = desired
 
         mainBar?.configure(slots: desired, monitors: monitors,
-                           showPet: settings.showPet, showMusic: settings.showMusic)
+                           showPet: settings.showPet, showMusic: settings.showMusic,
+                           showPetWall: settings.showPetWall)
+    }
+
+    /// Debug hook (TBP_BAR_LOG): records the width the system gives the bar.
+    private func writeBarWidthLog() {
+        guard let log = ProcessInfo.processInfo.environment["TBP_BAR_LOG"],
+              let bar = mainBar else { return }
+        let text = "bounds=\(bar.bounds.width) intrinsic=\(bar.intrinsicContentSize.width)"
+            + " item=\(mainItem.map { $0.view.frame.width } ?? 0)"
+            + " scrubberItemWidth=\(AppSettings.shared.recentLimit)\n"
+        try? text.write(toFile: log, atomically: true, encoding: .utf8)
     }
 
     /// Rebuilds the wall only when the pet library actually changes, instead
@@ -503,12 +508,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     // MARK: - Actions
 
-    @objc private func launchRecent(_ sender: IconButton) {
+    /// Launch by index so the bar's scrolling strip can hold any number of
+    /// icons without binding a target to each one up front.
+    private func launchApp(at index: Int) {
         let apps = AppCatalog.shared.barApps
-        guard sender.tag >= 0, sender.tag < apps.count else { return }
-        let entry = apps[sender.tag]
-        playAppTapAnimation(on: sender, minimize: AppCatalog.shared.willMinimize(entry.bundleID))
-        AppCatalog.shared.launch(entry)
+        guard index >= 0, index < apps.count else { return }
+        // The tap animation is played by the scrubber item that was picked.
+        AppCatalog.shared.launch(apps[index])
     }
 
     @objc private func showWeatherDetail() {
@@ -562,20 +568,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     private func refreshBar() {
         applyLayout()
-        let apps = AppCatalog.shared.barApps
-
-        for (index, button) in recentButtons.enumerated() {
-            if index < apps.count, index < maxSlots, index < slotCount {
-                if button.icon !== apps[index].icon { button.icon = apps[index].icon }
-                let isRunning = AppCatalog.shared.runningBundleIDs.contains(apps[index].bundleID)
-                if button.isRunning != isRunning { button.isRunning = isRunning }
-                if !button.isEnabled { button.isEnabled = true }
-            } else {
-                if button.icon !== placeholderIcon { button.icon = placeholderIcon }
-                if button.isRunning { button.isRunning = false }
-                if button.isEnabled { button.isEnabled = false }
-            }
-        }
+        mainBar?.updateApps(AppCatalog.shared.barApps)
     }
 
     // MARK: - Helpers

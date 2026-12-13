@@ -1,6 +1,6 @@
 # TouchBarPal
 
-[![Version](https://img.shields.io/badge/version-1.4-blue.svg)](../../releases/tag/v1.4)
+[![Version](https://img.shields.io/badge/version-1.5-blue.svg)](../../releases/tag/v1.5)
 [![macOS](https://img.shields.io/badge/macOS-13.0%2B-black.svg)](#适配系统)
 [![Architecture](https://img.shields.io/badge/arch-universal%20(arm64%20%2B%20x86__64)-lightgrey.svg)](#从源码构建)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -11,7 +11,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 ![TouchBarPal 主条演示](docs/images/demo.gif)
 
-> [下载 1.4 安装包](../../releases/tag/v1.4) · [安装说明](docs/INSTALL.md) · [从源码构建](docs/BUILDING.md) · [功能说明](docs/FEATURES.md)
+> [下载 1.5 安装包](../../releases/tag/v1.5) · [安装说明](docs/INSTALL.md) · [从源码构建](docs/BUILDING.md) · [功能说明](docs/FEATURES.md)
 
 ---
 
@@ -40,6 +40,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 - 点图标启动 App；已在运行则切换；已在前台再点一次收起。
 - 运行中的 App 带绿点，最小化使用系统原生动画。
 - 支持「最近使用」和可拖动排序的「自定义列表」两种模式。
+- 应用区占满触控栏剩余宽度，用原生 `NSScrubber` 左右滑动，放不下的 App 不再被丢弃。
 
 ![应用启动器](docs/images/03-apps.png)
 
@@ -65,6 +66,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 - 默认水豚会以顶层动画在条上走动、眨眼、挥手、打盹，点它有回应。
 - 支持导入 Codex 格式的宠物精灵图（`pet.json` + 8 列、至少 9 行）。
 - 宠物墙可横向浏览所有宠物，超出栏宽自动缓慢往返滚动，点格子即切换。
+- 设置 › 通用 里用平铺缩略图挑形象（一眼看到每只长什么样），也可以把宠物墙入口整个关掉。
 
 ![宠物墙](docs/images/05-pets.png)
 
@@ -83,12 +85,15 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 ### 设置
 
-- 工具栏、快捷输入、监控、音乐、通用五个标签页。
+- 左侧五个分区：工具栏、快捷输入、监控、音乐、通用；右侧是分组卡片，长页可滚动。
 - 控制主条显示哪些 App、显示数量、监控开关、登录启动、辅助功能授权。
 - 音乐页里管理封面流入口、外观参数，以及「以调试模式重启网易云」。
 - 首次使用有权限引导和诊断信息。
+- 深浅色跟随系统，间距、字号、圆角集中在 `PreferencesDesign.swift` 的 token 里。
 
-![设置窗口](docs/images/07-settings.png)
+![设置窗口](docs/images/settings-bar.png)
+
+![音乐设置](docs/images/settings-music.png)
 
 ---
 
@@ -96,7 +101,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 | 项目 | 要求 |
 | --- | --- |
-| macOS | **13.0 Ventura 及以上**（1.4 在 macOS 26.7.3 上完成验证） |
+| macOS | **13.0 Ventura 及以上**（1.5 在 macOS 26.7.3 上完成验证） |
 | 硬件 | 带 **Touch Bar** 的 MacBook Pro（2016–2022，Intel / Apple Silicon 均可） |
 | 架构 | Universal 2，同时包含 `arm64` 与 `x86_64` |
 | 显示模式 | Touch Bar 需处于「App Controls with Control Strip」 |
@@ -109,12 +114,12 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 ---
 
-## 安装 1.4
+## 安装 1.5
 
-从 [Releases](../../releases/tag/v1.4) 下载：
+从 [Releases](../../releases/tag/v1.5) 下载：
 
-- `TouchBarPal-1.4-universal.dmg`（推荐）
-- `TouchBarPal-1.4-universal.zip`
+- `TouchBarPal-1.5-universal.dmg`（推荐）
+- `TouchBarPal-1.5-universal.zip`
 
 打开 DMG，把 **TouchBarPal** 拖进「应用程序」，然后：
 
@@ -131,7 +136,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 ### 校验下载
 
 ```bash
-shasum -a 256 TouchBarPal-1.4-universal.dmg
+shasum -a 256 TouchBarPal-1.5-universal.dmg
 # 与 Releases 页面公布的 SHA-256 对比
 ```
 
@@ -156,7 +161,7 @@ open .build
 ./.build/TouchBarPal.app/Contents/MacOS/TouchBarPal --selftest
 ```
 
-打包 1.4 发布物：
+打包 1.5 发布物：
 
 ```bash
 ./tools/package.sh
@@ -213,8 +218,11 @@ Sources/
   PetLibrary.swift         内置与导入宠物
   PetView.swift            宠物动画
   PetWallView.swift        宠物墙
+  PetPickerView.swift      设置里的宠物形象平铺选择器
   Monitors.swift           天气 / 电池 / CPU / 内存采样
-  PreferencesWindowController.swift 设置窗口
+  BarAppScrubberView.swift 主条右侧 App 区：NSScrubber 图标条
+  PreferencesWindowController.swift 设置窗口：侧边栏、五个页面、全部动作
+  PreferencesDesign.swift  设置窗口设计系统：间距/字号/圆角 token、卡片、行、侧边栏
   SelfTest.swift           无界面自检
   MusicModels.swift        曲目 / 队列模型（移植自 TouchFlow）
   MusicController.swift    封面流页面编排：轮询、进度、选歌、歌词
@@ -233,6 +241,7 @@ Resources/
 tools/
   make-icon.swift          生成 App 图标
   package.sh               生成 zip / dmg / SHA-256
+  render-settings.sh       离屏渲染设置窗口，输出文档截图 + 版式几何
 docs/                      安装、构建、功能与截图
 ```
 

@@ -124,18 +124,21 @@ final class AppCatalog {
     /// are listed explicitly instead.
     static func scanCandidates() -> [AppCandidate] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let roots = [
-            "/Applications",
-            "/Applications/Utilities",
-            "/System/Applications",
-            "/System/Applications/Utilities",
-            "/System/Cryptexes/App/System/Applications",
-            home + "/Applications"
-        ]
-        let extraBundles = [
-            "/System/Library/CoreServices/Finder.app"
-        ]
+        return scanCandidates(
+            roots: [
+                "/Applications",
+                "/Applications/Utilities",
+                "/System/Applications",
+                "/System/Applications/Utilities",
+                "/System/Cryptexes/App/System/Applications",
+                home + "/Applications"
+            ],
+            extraBundles: ["/System/Library/CoreServices/Finder.app"]
+        )
+    }
 
+    /// Split out so the self-test can point the scanner at a temporary folder.
+    static func scanCandidates(roots: [String], extraBundles: [String]) -> [AppCandidate] {
         let ownBundleID = Bundle.main.bundleIdentifier
         var seen = Set<String>()
         var result: [AppCandidate] = []
@@ -148,8 +151,15 @@ final class AppCatalog {
                   bundleID != ownBundleID,
                   let packageType = bundle.infoDictionary?["CFBundlePackageType"] as? String,
                   packageType == "APPL" || packageType == "FNDR",
-                  bundle.infoDictionary?["LSUIElement"] as? Bool != true,
                   bundle.infoDictionary?["LSBackgroundOnly"] as? Bool != true else {
+                return
+            }
+
+            // `LSUIElement` only means "starts hidden from the Dock". Plenty of
+            // ordinary apps set it — Electron shells such as LocalSend do — so
+            // it is only used to filter Apple's background agents under /System.
+            let isSystemBundle = resolvedURL.path.hasPrefix("/System/")
+            if isSystemBundle, bundle.infoDictionary?["LSUIElement"] as? Bool == true {
                 return
             }
 

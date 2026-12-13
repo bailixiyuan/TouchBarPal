@@ -1,15 +1,15 @@
 #!/bin/bash
 #
-# Builds the 1.4 release artefacts into dist/:
-#   TouchBarPal-1.4-universal.zip
-#   TouchBarPal-1.4-universal.dmg
+# Builds the 1.5 release artefacts into dist/:
+#   TouchBarPal-1.5-universal.zip
+#   TouchBarPal-1.5-universal.dmg
 #   SHA256SUMS.txt
 #
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAME="TouchBarPal"
-VERSION="1.4"
+VERSION="1.5"
 DIST="dist"
 APP=".build/$APP_NAME.app"
 BASENAME="$APP_NAME-$VERSION-universal"

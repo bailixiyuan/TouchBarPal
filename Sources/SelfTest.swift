@@ -124,6 +124,30 @@ enum SelfTest {
         check("finds installed applications", candidates.count > 5)
         check("finds Finder", candidates.contains { $0.bundleID == "com.apple.finder" })
         check("finds Safari", candidates.contains { $0.bundleID == "com.apple.Safari" })
+
+        // `LSUIElement` only means "starts hidden from the Dock" — Electron apps
+        // such as LocalSend set it — so it must not hide a launchable app.
+        let scanRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tbp-scan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scanRoot) }
+        try? FileManager.default.createDirectory(at: scanRoot, withIntermediateDirectories: true)
+        func fakeApp(_ name: String, id: String, info: [String: Any]) {
+            let url = scanRoot.appendingPathComponent("\(name).app/Contents")
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "CFBundlePackageType": "APPL",
+                "CFBundleIdentifier": id,
+                "CFBundleName": name
+            ].merging(info) { $1 }
+            (plist as NSDictionary).write(to: url.appendingPathComponent("Info.plist"), atomically: true)
+        }
+        fakeApp("MenuBarTool", id: "test.menubar", info: ["LSUIElement": true])
+        fakeApp("PlainApp", id: "test.plain", info: [:])
+        fakeApp("BackgroundAgent", id: "test.agent", info: ["LSBackgroundOnly": true])
+        let scanned = AppCatalog.scanCandidates(roots: [scanRoot.path], extraBundles: [])
+        check("scans menu-bar apps", scanned.contains { $0.bundleID == "test.menubar" })
+        check("scans ordinary apps", scanned.contains { $0.bundleID == "test.plain" })
+        check("skips background-only agents", !scanned.contains { $0.bundleID == "test.agent" })
         check(
             "loads app icons",
             NSWorkspace.shared.icon(forFile: candidates.first?.url.path ?? "/").size.width > 0
@@ -314,11 +338,102 @@ enum SelfTest {
         check("tapping a wall cell selects that pet", selected?.id == many[2].id)
         wall.configure(assets: [.builtIn])
 
+        // The settings page shows pets as a tiled picker, so every installed
+        // pet must be visible and the active one clearly marked.
+        let picker = PetPickerView()
+        picker.assets = [.builtIn] + Array(many.prefix(7))
+        check("pet picker builds a tile per pet", picker.debugTileCount == 8)
+        picker.selectedID = many[1].id
+        check("pet picker marks the selected tile", picker.debugSelectedTileIndex == 2)
+        picker.selectedID = PetAsset.builtIn.id
+        check("pet picker prefers the built-in pet", picker.debugSelectedTileIndex == 0)
+        check("pet thumbnails crop the idle frame",
+              (PetThumbnail.image(for: .builtIn)?.size.width ?? 0) > 8)
+        picker.frame = NSRect(x: 0, y: 0, width: 560, height: 300)
+        picker.layoutSubtreeIfNeeded()
+        check("pet picker wraps into rows", picker.debugColumns >= 3 && picker.debugTileWidth < 200)
+        check("pet picker wraps onto a second row",
+              picker.bounds.height > 200 && picker.bounds.height < 300)
+
         let capacityBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 860, height: 30))
+        capacityBar.configure(slots: 4, monitors: [], showPet: true, showMusic: true,
+                              showPetWall: true)
+        let wallCapacity = capacityBar.appCapacity(for: [])
+        capacityBar.configure(slots: 4, monitors: [], showPet: true, showMusic: true,
+                              showPetWall: false)
+        check("the pet wall chip can be switched off", capacityBar.petWallButton.isHidden)
+        check("switching the pet wall off frees a slot",
+              capacityBar.appCapacity(for: []) > wallCapacity)
+        capacityBar.configure(slots: 4, monitors: [], showPet: true, showMusic: true,
+                              showPetWall: true)
+        check("the pet wall chip comes back", !capacityBar.petWallButton.isHidden)
+        // The app row is a real NSScrubber that fills the remaining width and
+        // scrolls natively, so no app is dropped when monitors take the space.
+        func makeEntries(_ count: Int) -> [AppEntry] {
+            (0..<count).map { index in
+                AppEntry(bundleID: "test.bar.\(index)", name: "App \(index)",
+                         url: URL(fileURLWithPath: "/Applications/App \(index).app"),
+                         icon: NSImage(size: NSSize(width: 22, height: 22)))
+            }
+        }
+
+        let bar = MainBarView(frame: NSRect(x: 0, y: 0, width: 760, height: 30))
+        bar.configure(slots: 12, monitors: [], showPet: false, showMusic: true, showPetWall: true)
+        bar.updateApps(makeEntries(12))
+        bar.layoutSubtreeIfNeeded()
+        let appsRow = bar.appScrubber!
+        check("app row reaches the right edge", abs(appsRow.frame.maxX - (760 - 6)) < 1)
+        check("app row holds every app", appsRow.itemCount == 12)
+        check("an overflowing app row scrolls", appsRow.isScrollable)
+
+        // Tapping an icon reports its index and nothing else.
+        var picked: Int?
+        appsRow.onPick = { picked = $0 }
+        appsRow.scrubber(NSScrubber(), didSelectItemAt: 3)
+        check("a tapped icon reports its app", picked == 3)
+
+        bar.updateApps(makeEntries(3))
+        bar.layoutSubtreeIfNeeded()
+        check("a short app row does not scroll", !appsRow.isScrollable)
+        check("a shorter list still fits its icons", appsRow.itemCount == 3)
+
+        // A hand-picked "custom" bar list can be far longer than the recent
+        // limit; every one of those apps must still get an icon.
+        let longBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 900, height: 30))
+        longBar.configure(slots: 105, monitors: [.battery], showPet: false, showMusic: true,
+                          showPetWall: true)
+        longBar.updateApps(makeEntries(105))
+        longBar.layoutSubtreeIfNeeded()
+        check("bar keeps every custom app", longBar.appScrubber.itemCount == 105)
+        check("a long app list stays scrollable", longBar.appScrubber.contentWidth > 2000)
+
+        // Nothing may be placed past the bar edge, however narrow it gets.
+        let narrowBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
+        narrowBar.configure(slots: 2, monitors: [], showPet: false, showMusic: true,
+                            showPetWall: true)
+        narrowBar.layoutSubtreeIfNeeded()
+        let visibleRight = narrowBar.subviews
+            .filter { !$0.isHidden && !($0 is PetRunView) }
+            .map(\.frame.maxX).max() ?? 0
+        check("nothing is drawn past the bar edge", visibleRight <= 420)
+        check("a bar too narrow for icons hides them all", narrowBar.appCapacity(for: []) == 0)
+        check("narrow bar hides the overflowing chips", narrowBar.musicButton.isHidden)
+
+        let wallBefore = AppSettings.shared.showPetWall
+        AppSettings.shared.showPetWall = false
+        check("remembers the pet wall toggle", !AppSettings.shared.showPetWall)
+        AppSettings.shared.showPetWall = wallBefore
+        check("restores the pet wall toggle", AppSettings.shared.showPetWall == wallBefore)
+
         let bareCapacity = capacityBar.appCapacity(for: [])
         let monitorCapacity = capacityBar.appCapacity(for: [.weather, .battery, .cpu, .memory])
         check("monitors reduce app capacity", monitorCapacity < bareCapacity)
-        check("capacity never drops below 2", monitorCapacity >= 2)
+        // A narrow bar may legitimately have no room left for app icons; the
+        // old floor of 2 just produced icons that the layout then hid.
+        check("capacity is never negative", monitorCapacity >= 0)
+        let wideMonitorBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 1004, height: 30))
+        check("monitors still leave room on a wide bar",
+              wideMonitorBar.appCapacity(for: [.weather, .battery, .cpu, .memory]) >= 2)
         check("capacity fits the fixed width",
               bareCapacity <= Int(860 / 30))
 
@@ -387,7 +502,8 @@ enum SelfTest {
         check("chip ignores clicks outside", barChip.hitTest(NSPoint(x: -8, y: 15)) == nil)
 
         let monitorBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 860, height: 30))
-        monitorBar.configure(slots: 2, monitors: [.battery], showPet: false, showMusic: true)
+        monitorBar.configure(slots: 2, monitors: [.battery], showPet: false, showMusic: true,
+                            showPetWall: true)
         check("removed monitor chips are hidden",
               monitorBar.weatherButton.isHidden
               && monitorBar.cpuButton.isHidden
@@ -400,9 +516,11 @@ enum SelfTest {
 
         // Music cover flow (ported from TouchFlow) ---------------------------
         let musicBar = MainBarView(frame: NSRect(x: 0, y: 0, width: 860, height: 30))
-        musicBar.configure(slots: 0, monitors: [], showPet: false, showMusic: false)
+        musicBar.configure(slots: 0, monitors: [], showPet: false, showMusic: false,
+                           showPetWall: true)
         check("music chip can be hidden", musicBar.musicButton.isHidden)
-        musicBar.configure(slots: 0, monitors: [], showPet: false, showMusic: true)
+        musicBar.configure(slots: 0, monitors: [], showPet: false, showMusic: true,
+                           showPetWall: true)
         check("music chip shows when enabled", !musicBar.musicButton.isHidden)
         check("music chip keeps its label", musicBar.musicButton.titleText == "音乐")
 
@@ -455,19 +573,28 @@ enum SelfTest {
               && left! < middle! && middle! < right!)
         check("the fan is anchored right of the info panel", (middle ?? 0) > 400)
 
-        // Settings window: every pane (including the new music tab) must fit.
+        // Settings window: five scrollable card pages with sane content heights.
         let preferences = PreferencesWindowController()
         if let window = preferences.window, let root = window.contentView {
             window.layoutIfNeeded()
             let heights = preferences.debugPaneFittingHeights
-            let available = root.bounds.height - 60
             check("settings window builds every pane", heights.count == 5)
-            check("music pane fits the settings window", (heights.count == 5 ? heights[3] : .infinity) <= available)
-            check("every pane fits the settings window", heights.allSatisfy { $0 <= available })
+            check("every settings pane is scrollable", preferences.debugPaneScrollViewCount == 5)
+            check("every settings pane has laid-out content",
+                  heights.count == 5 && heights.allSatisfy { $0.isFinite && $0 > 200 })
+            check("settings sidebar keeps its column",
+                  root.subviews.contains { $0.frame.width == PrefMetrics.sidebarWidth })
+            // A menu-bar app has no Dock icon to sit above a minimised window,
+            // so showing the settings promotes it to a regular app.
+            preferences.showWindow(nil)
+            check("settings window owns a Dock presence",
+                  NSApp.activationPolicy() == .regular)
         } else {
             check("settings window builds", false)
         }
         preferences.close()
+        check("closing the settings window drops the Dock presence",
+              NSApp.activationPolicy() == .accessory)
 
         let previousOnChange = AppSettings.shared.onChange
         var notifications = 0

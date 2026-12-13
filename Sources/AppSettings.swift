@@ -29,6 +29,7 @@ final class AppSettings {
     private let latitudeKey = "weatherLatitude"
     private let longitudeKey = "weatherLongitude"
     private let showPetKey = "showPet"
+    private let showPetWallKey = "showPetWall"
     private let selectedPetKey = "selectedPetID"
     private let showMusicKey = "showMusic"
 
@@ -93,6 +94,13 @@ final class AppSettings {
     var showPet: Bool {
         get { bool(showPetKey, default: true) }
         set { defaults.set(newValue, forKey: showPetKey); notify() }
+    }
+
+    /// Whether the pet wall entry is offered on the main bar. Turning the pet
+    /// overlay off leaves this alone — the wall is how you pick a pet to show.
+    var showPetWall: Bool {
+        get { bool(showPetWallKey, default: true) }
+        set { defaults.set(newValue, forKey: showPetWallKey); notify() }
     }
 
     var selectedPetID: String {

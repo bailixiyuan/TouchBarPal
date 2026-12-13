@@ -152,6 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         preferencesWindow?.showWindow(nil)
+        // Restores a minimised window — clicking the Dock icon should bring the
+        // settings back, not leave it in the Dock.
+        preferencesWindow?.window?.deminiaturize(nil)
         preferencesWindow?.window?.makeKeyAndOrderFront(nil)
     }
 

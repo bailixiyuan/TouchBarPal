@@ -22,15 +22,24 @@ final class MainBarView: NSView {
 
     let pet = PetRunView()
 
-    private(set) var appButtons: [IconButton] = []
+    private var lastLoggedWidth: CGFloat = -1
+    private var preferredWidth: CGFloat = NSView.noIntrinsicMetric
+    /// Right-hand app row: a real NSScrubber, so it scrolls under a finger the
+    /// same way the app picker page does.
+    private(set) var appScrubber: BarAppScrubberView!
     /// Fired when the real bar width changes, so the controller can re-measure.
     var onWidthChange: (() -> Void)?
+    /// Tapped app icon; the controller resolves the index against `barApps`.
+    var onPickApp: ((Int) -> Void)?
     private var slotCount = 0
     private var monitors: [Monitor] = []
     private var showPet = true
     private var showMusic = true
+    private var showPetWall = true
 
-    private let maxSlots = AppSettings.maximumRecentLimit
+    /// Guard rail for pathological app lists; the strip scrolls, so this is
+    /// only here to bound the pool of buttons.
+    static let maximumBarApps = 200
     private let gap: CGFloat = 6
     private let appGap: CGFloat = 3
     private let appWidth: CGFloat = 28
@@ -45,13 +54,9 @@ final class MainBarView: NSView {
             addSubview(button)
         }
 
-        for index in 0..<maxSlots {
-            let button = IconButton(frame: NSRect(x: 0, y: 0, width: appWidth, height: appWidth))
-            button.tag = index
-            button.isHidden = true
-            addSubview(button)
-            appButtons.append(button)
-        }
+        appScrubber = BarAppScrubberView()
+        appScrubber.onPick = { [weak self] index in self?.onPickApp?(index) }
+        addSubview(appScrubber)
 
         pet.isHidden = true
         addSubview(pet)
@@ -59,17 +64,39 @@ final class MainBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// A custom Touch Bar item is exactly as wide as its view's intrinsic width,
+    /// so a hard-coded number either leaves a blank strip on the right (860pt
+    /// item in a 892pt bar) or gets clipped by the bar (1200pt item, 308pt
+    /// lost). Declaring no intrinsic width makes the bar hand over the full
+    /// available width, which is the only way to actually fill it.
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 860, height: 30)
+        NSSize(width: preferredWidth, height: 30)
+    }
+
+    /// Adopts the width of the window the bar lives in.
+    ///
+    /// A custom Touch Bar item is exactly as wide as its view's intrinsic width:
+    /// `noIntrinsicMetric` makes the system hand over 892 of the 956pt window
+    /// (64pt stays blank on the right), while a hard-coded number either leaves
+    /// that blank or runs past the window and gets clipped. The bar window's own
+    /// width is the real answer, so we read it once we are installed in it.
+    private func adoptWindowWidth() {
+        guard let width = window?.frame.width, width > 100,
+              abs(width - preferredWidth) > 1 else { return }
+        preferredWidth = width
+        invalidateIntrinsicContentSize()
     }
 
     // MARK: - Content
 
-    func configure(slots: Int, monitors: [Monitor], showPet: Bool, showMusic: Bool) {
+    func configure(slots: Int, monitors: [Monitor], showPet: Bool, showMusic: Bool,
+                   showPetWall: Bool) {
         slotCount = slots
         self.monitors = monitors
         self.showPet = showPet
         self.showMusic = showMusic
+        self.showPetWall = showPetWall
+        petWallButton.isHidden = !showPetWall
         musicButton.isHidden = !showMusic
         pet.isHidden = !showPet
         // A removed monitor keeps its old frame otherwise and stays drawn on
@@ -78,6 +105,11 @@ final class MainBarView: NSView {
             button(for: monitor).isHidden = !monitors.contains(monitor)
         }
         needsLayout = true
+    }
+
+    /// Hands the bar's app list to the scrubber.
+    func updateApps(_ entries: [AppEntry]) {
+        appScrubber.update(entries: entries)
     }
 
     func setTitle(_ button: ChipButton, _ title: String) {
@@ -99,7 +131,9 @@ final class MainBarView: NSView {
     /// measurement beats reserving a guessed number of slots.
     func appCapacity(for monitors: [Monitor]) -> Int {
         var used = edge * 2
-        for button in [clipboardButton, phraseButton, appsButton, shortcutButton, petWallButton] {
+        var fixed = [clipboardButton, phraseButton, appsButton, shortcutButton]
+        if showPetWall { fixed.append(petWallButton) }
+        for button in fixed {
             used += chipWidth(button) + gap
         }
         if showMusic { used += chipWidth(musicButton) + gap }
@@ -109,11 +143,29 @@ final class MainBarView: NSView {
         if !monitors.isEmpty { used += 2 }
         let width = bounds.width > 0 ? bounds.width : intrinsicContentSize.width
         let available = width - used - appGap
-        return max(2, Int(available / (appWidth + appGap)))
+        // Zero when even one icon does not fit; the layout pass below then
+        // hides every slot instead of clipping them.
+        return max(0, Int(available / (appWidth + appGap)))
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        adoptWindowWidth()
     }
 
     override func layout() {
         super.layout()
+        if let width = window?.frame.width, width > 100, abs(width - preferredWidth) > 1 {
+            DispatchQueue.main.async { [weak self] in self?.adoptWindowWidth() }
+        }
+        if ProcessInfo.processInfo.environment["TBP_BAR_LOG"] != nil,
+           lastLoggedWidth != bounds.width {
+            lastLoggedWidth = bounds.width
+            NSLog("TBP win=%.0f bounds=%.0f scrubber=%.0f items=%d content=%.0f",
+                  window?.frame.width ?? -1,
+                  bounds.width, appScrubber.frame.width,
+                  appScrubber.itemCount, appScrubber.contentWidth)
+        }
 
         if abs(bounds.width - lastLayoutWidth) > 1 {
             lastLayoutWidth = bounds.width
@@ -129,32 +181,42 @@ final class MainBarView: NSView {
             x += width + spacing
         }
 
-        place(clipboardButton, width: chipWidth(clipboardButton))
-        place(phraseButton, width: chipWidth(phraseButton))
-        place(appsButton, width: chipWidth(appsButton))
-        place(shortcutButton, width: chipWidth(shortcutButton))
-        place(petWallButton, width: chipWidth(petWallButton))
-        if showMusic { place(musicButton, width: chipWidth(musicButton)) }
+        // Hard-stop at the real right edge: a capacity measured before the
+        // bar reached its final width must never clip icons or the pet. The
+        // same limit hides fixed chips that would otherwise run past the edge
+        // on a very narrow bar instead of leaving un-clickable slivers.
+        let limit = bounds.width - edge
+
+        func placeChip(_ button: ChipButton, enabled: Bool = true) {
+            guard enabled else {
+                button.isHidden = true
+                return
+            }
+            let width = chipWidth(button)
+            guard x + width <= limit else {
+                button.isHidden = true
+                return
+            }
+            button.isHidden = false
+            place(button, width: width)
+        }
+
+        placeChip(clipboardButton)
+        placeChip(phraseButton)
+        placeChip(appsButton)
+        placeChip(shortcutButton)
+        placeChip(petWallButton, enabled: showPetWall)
+        placeChip(musicButton, enabled: showMusic)
 
         for monitor in monitors {
-            let button = button(for: monitor)
-            place(button, width: chipWidth(button))
+            placeChip(button(for: monitor))
         }
 
-        if !monitors.isEmpty { x += 2 }
+        if !monitors.isEmpty, !monitors.allSatisfy({ button(for: $0).isHidden }) { x += 2 }
 
-        // Hard-stop at the real right edge: a capacity measured before the
-        // bar reached its final width must never clip icons or the pet.
-        let limit = bounds.width - edge
-        for (index, button) in appButtons.enumerated() {
-            if index < slotCount, x + appWidth <= limit {
-                button.isHidden = false
-                button.frame = NSRect(x: x, y: 0, width: appWidth, height: 30)
-                x += appWidth + appGap
-            } else {
-                button.isHidden = true
-            }
-        }
+        // The app row takes the whole remaining width; the scrubber decides how
+        // many icons fit and scrolls the rest into reach.
+        appScrubber.frame = NSRect(x: x, y: 0, width: max(0, limit - x), height: 30)
 
         if showPet { pet.frame = bounds }
     }
