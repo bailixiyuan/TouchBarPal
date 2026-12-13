@@ -482,43 +482,58 @@ enum SelfTest {
         AppSettings.shared.onChange = previousOnChange
 
         // Menu bar mark ------------------------------------------------------
-        // The template must be one opaque capsule with two knocked-out slots:
-        // that is what makes it read as "a bar of chips" instead of a blob.
-        let mark = BrandIcon.template(size: 36)
-        let pixels = 72
-        if let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixels,
-            pixelsHigh: pixels,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) {
+        // Apple's own glyphs fill the 18 pt box; the mark must not come out
+        // half size. Rasterise each style and measure its ink.
+        func inkMetrics(_ style: BrandIcon.Style, box: Int = 72) -> (w: Double, h: Double, margins: Bool, filled: Double)? {
+            guard let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: box,
+                pixelsHigh: box,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else { return nil }
+
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            mark.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+            BrandIcon.template(size: 36, style: style)
+                .draw(in: NSRect(x: 0, y: 0, width: box, height: box))
             NSGraphicsContext.restoreGraphicsState()
 
-            func alpha(_ x: Int, _ y: Int) -> Int {
-                guard x >= 0, y >= 0, x < pixels, y < pixels else { return 0 }
-                return Int((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) * 255)
+            var xs: [Int] = []
+            var ys: [Int] = []
+            var opaque = 0
+            for y in 0..<box {
+                for x in 0..<box where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                    xs.append(x)
+                    ys.append(y)
+                    opaque += 1
+                }
             }
+            guard let minX = xs.min(), let maxX = xs.max(),
+                  let minY = ys.min(), let maxY = ys.max() else { return nil }
+            // 36 pt mark drawn into 72 px: pixels == points, so 18 pt == 18 px.
+            let heightPoints = Double(maxY - minY + 1) / 2
+            let widthPoints = Double(maxX - minX + 1) / 2
+            let margins = minX >= 2 && minY >= 2 && maxX <= box - 3 && maxY <= box - 3
+            return (widthPoints, heightPoints, margins, Double(opaque) / Double(box * box))
+        }
 
-            let midY = pixels / 2
-            let row = (0..<pixels).map { alpha($0, midY) }
-            let opaque = row.filter { $0 > 128 }.count
-            let slots = row.filter { $0 < 40 }.count
-            check("menu bar mark is a capsule with knocked-out slots",
-                  mark.isTemplate && opaque > row.count / 2 && slots > row.count / 8)
-            check("menu bar mark leaves margins on every side",
-                  alpha(0, midY) < 40 && alpha(pixels - 1, midY) < 40 && alpha(pixels / 2, 0) < 40)
+        if let shipped = inkMetrics(BrandIcon.shippedStyle) {
+            check("menu bar mark fills the box height", shipped.h >= 12.5)
+            check("menu bar mark fills the box width", shipped.w >= 13)
+            check("menu bar mark leaves margins on every side", shipped.margins)
+            check("menu bar mark is solid enough to read", shipped.filled >= 0.20)
         } else {
             check("menu bar mark rasterises", false)
         }
+        check("menu bar mark is a template image", BrandIcon.template().isTemplate)
+        check("every menu bar style fills the box height",
+              BrandIcon.Style.allCases.allSatisfy { (inkMetrics($0)?.h ?? 0) >= 12 })
 
         // Restore the user's clipboard --------------------------------------
         pasteboard.clearContents()

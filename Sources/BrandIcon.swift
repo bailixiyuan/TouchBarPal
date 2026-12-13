@@ -3,41 +3,106 @@ import AppKit
 /// Monochrome menu bar / Control Strip mark, drawn as a template image so the
 /// system can invert it for light and dark menu bars.
 ///
-/// The mark is the app icon reduced to one colour: a capsule (the Touch Bar)
-/// with two slots knocked out of it, so three chips remain — wide, small, small,
-/// same order as `docs/images/icon.png`.
+/// Apple's own menu bar glyphs (Weather, Battery, Wi‑Fi) fill the 18 pt box
+/// almost edge to edge; the first version of this mark was a thin capsule and
+/// looked half-size next to them. Every style below therefore spends the full
+/// vertical space, and `Style.monogram` is the shipped default.
 enum BrandIcon {
-    static func template(size: CGFloat = 18) -> NSImage {
+    enum Style: String, CaseIterable {
+        /// M1: the bar of chips, grown to full height.
+        case tallCapsule = "M1-tall-capsule"
+        /// M2: three bars stacked — the bar read as rows.
+        case stack = "M2-stacked-bars"
+        /// M3: the app icon's plate with three knocked-out windows.
+        case plate = "M3-plate-windows"
+        /// M4: the T from candidate F, filled to full height.
+        case monogram = "M4-monogram"
+
+        var caption: String {
+            switch self {
+            case .tallCapsule: return "M1 满高胶囊条"
+            case .stack: return "M2 堆叠三横条"
+            case .plate: return "M3 方板 + 三窗"
+            case .monogram: return "M4 满高 T"
+            }
+        }
+    }
+
+    /// The mark used by the status item and the Control Strip.
+    static let shippedStyle: Style = .monogram
+
+    static func template(size: CGFloat = 18, style: Style = shippedStyle) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
             let unit = size / 18
-
-            // Capsule sits on the optical centre line, slightly below centre so
-            // it lines up with other menu bar glyphs.
-            let bar = NSRect(x: 1.5 * unit, y: 5.5 * unit, width: 15 * unit, height: 7 * unit)
-            let pill = NSBezierPath(roundedRect: bar,
-                                    xRadius: bar.height / 2,
-                                    yRadius: bar.height / 2)
             NSColor.black.setFill()
-            pill.fill()
 
-            guard let context = NSGraphicsContext.current?.cgContext else { return true }
+            switch style {
+            case .tallCapsule:
+                // 16 × 13 capsule with two slots cut out of its alpha, leaving
+                // wide / small / small chips.
+                let bar = NSRect(x: 1 * unit, y: 2.5 * unit, width: 16 * unit, height: 13 * unit)
+                NSBezierPath(roundedRect: bar, xRadius: bar.height / 2, yRadius: bar.height / 2).fill()
+                knockOut(slots: [(0.40, 1.7), (0.71, 1.7)], in: bar, unit: unit)
 
-            // Knock out two slots; template images render alpha as transparent,
-            // so this leaves three chips without needing a second colour.
-            context.saveGState()
-            context.setBlendMode(.clear)
-            let slotWidth = 1.2 * unit
-            for fraction in [0.42, 0.72] {
-                let slotX = bar.minX + bar.width * CGFloat(fraction) - slotWidth / 2
-                // Taller than the bar so the cut reaches past both edges.
-                let slot = NSRect(x: slotX, y: bar.minY - unit,
-                                  width: slotWidth, height: bar.height + 2 * unit)
-                context.fill(slot)
+            case .stack:
+                // Three full-width bars: 15.5 × 3.4 each, 1.5 apart.
+                let width = 15.5 * unit
+                let height = 3.4 * unit
+                let gap = 1.5 * unit
+                for index in 0..<3 {
+                    let y = 1.5 * unit + CGFloat(index) * (height + gap)
+                    NSBezierPath(
+                        roundedRect: NSRect(x: 1.25 * unit, y: y, width: width, height: height),
+                        xRadius: height / 2,
+                        yRadius: height / 2
+                    ).fill()
+                }
+
+            case .plate:
+                // The icon's squircle, 15.6 square, with three square windows.
+                let box = NSRect(x: 1.2 * unit, y: 1.2 * unit, width: 15.6 * unit, height: 15.6 * unit)
+                NSBezierPath(roundedRect: box, xRadius: 4.2 * unit, yRadius: 4.2 * unit).fill()
+                knockOut(slots: [(0.30, 4.0), (0.52, 4.0), (0.74, 4.0)], in: box, unit: unit)
+
+            case .monogram:
+                // T: bar across the top, stem to the baseline, 16 tall.
+                let barH = 5.4 * unit
+                let barW = 15.4 * unit
+                let stemW = 5.2 * unit
+                let top = 17 * unit
+                NSBezierPath(
+                    roundedRect: NSRect(x: (18 * unit - barW) / 2, y: top - barH,
+                                        width: barW, height: barH),
+                    xRadius: 1.6 * unit,
+                    yRadius: 1.6 * unit
+                ).fill()
+                NSBezierPath(
+                    roundedRect: NSRect(x: (18 * unit - stemW) / 2, y: top - 16 * unit,
+                                        width: stemW, height: 12 * unit),
+                    xRadius: 1.6 * unit,
+                    yRadius: 1.6 * unit
+                ).fill()
             }
-            context.restoreGState()
             return true
         }
         image.isTemplate = true
         return image
+    }
+
+    /// Clears vertical slots out of `shape`, so a filled glyph gains windows
+    /// without needing a second colour.
+    private static func knockOut(slots: [(fraction: CGFloat, width: CGFloat)],
+                                 in shape: NSRect,
+                                 unit: CGFloat) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.setBlendMode(.clear)
+        for slot in slots {
+            let width = slot.width * unit
+            let x = shape.minX + shape.width * slot.fraction - width / 2
+            context.fill(NSRect(x: x, y: shape.minY - unit,
+                                width: width, height: shape.height + 2 * unit))
+        }
+        context.restoreGState()
     }
 }

@@ -105,15 +105,13 @@ if let index = CommandLine.arguments.firstIndex(of: "--press-shortcut"),
     exit(ok ? 0 : 1)
 }
 
-// Renders the menu bar mark on light and dark strips for docs/preview.
-//   --dump-menubar-icon <out.png>
-if let flagIndex = CommandLine.arguments.firstIndex(of: "--dump-menubar-icon"),
-   CommandLine.arguments.count > flagIndex + 1 {
-    _ = NSApplication.shared
-    let path = CommandLine.arguments[flagIndex + 1]
-    let stripHeight: CGFloat = 96
-    let sizes: [CGFloat] = [18, 36, 72]
-    let canvas = NSSize(width: 300, height: stripHeight * 2)
+// Renders the menu bar mark on light and dark strips.
+//   --dump-menubar-icon <out.png>    the shipped style (18 / 22 pt, plus 3×)
+//   --dump-menubar-styles <out.png>  every style, for comparison
+func dumpMenuBarMark(path: String, styles: [BrandIcon.Style]) {
+    let rowHeight: CGFloat = 64
+    let labelWidth: CGFloat = 120
+    let canvas = NSSize(width: 460, height: rowHeight * CGFloat(styles.count * 2))
 
     guard let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
@@ -133,26 +131,42 @@ if let flagIndex = CommandLine.arguments.firstIndex(of: "--dump-menubar-icon"),
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     NSGraphicsContext.current?.imageInterpolation = .high
 
-    // Light strip on top, dark strip below, marks repeated at 1x/2x/4x.
-    for (row, background) in [NSColor.white, NSColor(calibratedWhite: 0.12, alpha: 1)].enumerated() {
-        let strip = NSRect(x: 0, y: canvas.height - CGFloat(row + 1) * stripHeight,
-                           width: canvas.width, height: stripHeight)
-        background.setFill()
-        strip.fill()
+    var row = 0
+    for style in styles {
+        for (dark, background) in [(false, NSColor.white), (true, NSColor(calibratedWhite: 0.13, alpha: 1))] {
+            let strip = NSRect(x: 0, y: canvas.height - CGFloat(row + 1) * rowHeight,
+                               width: canvas.width, height: rowHeight)
+            background.setFill()
+            strip.fill()
 
-        var x = strip.minX + 24
-        for size in sizes {
-            let mark = BrandIcon.template(size: size)
-            mark.isTemplate = false
-            let tint: NSColor = row == 0 ? .black : .white
-            let tinted = NSImage(size: mark.size, flipped: false) { bounds in
-                mark.draw(in: bounds)
-                tint.setFill()
-                bounds.fill(using: .sourceAtop)
-                return true
+            let label = NSAttributedString(
+                string: styles.count > 1 ? "\(style.caption)  \(dark ? "深色" : "浅色")"
+                                         : "\(dark ? "深色菜单栏" : "浅色菜单栏")",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+                    .foregroundColor: dark ? NSColor(calibratedWhite: 0.85, alpha: 1)
+                                           : NSColor(calibratedWhite: 0.25, alpha: 1)
+                ]
+            )
+            label.draw(at: NSPoint(x: 12, y: strip.midY - 6))
+
+            var x = labelWidth
+            for (size, scale) in [(CGFloat(18), CGFloat(1)), (CGFloat(22), CGFloat(1)), (CGFloat(18), CGFloat(3))] {
+                let mark = BrandIcon.template(size: size, style: style)
+                mark.isTemplate = false
+                let tint: NSColor = dark ? .white : .black
+                let tinted = NSImage(size: mark.size, flipped: false) { bounds in
+                    mark.draw(in: bounds)
+                    tint.setFill()
+                    bounds.fill(using: .sourceAtop)
+                    return true
+                }
+                let drawSize = size * scale
+                tinted.draw(in: NSRect(x: x, y: strip.midY - drawSize / 2,
+                                       width: drawSize, height: drawSize))
+                x += drawSize + 26
             }
-            tinted.draw(in: NSRect(x: x, y: strip.midY - size / 2, width: size, height: size))
-            x += size + 34
+            row += 1
         }
     }
 
@@ -163,6 +177,18 @@ if let flagIndex = CommandLine.arguments.firstIndex(of: "--dump-menubar-icon"),
         exit(0)
     }
     exit(1)
+}
+
+if let flagIndex = CommandLine.arguments.firstIndex(of: "--dump-menubar-styles"),
+   CommandLine.arguments.count > flagIndex + 1 {
+    _ = NSApplication.shared
+    dumpMenuBarMark(path: CommandLine.arguments[flagIndex + 1], styles: BrandIcon.Style.allCases)
+}
+
+if let flagIndex = CommandLine.arguments.firstIndex(of: "--dump-menubar-icon"),
+   CommandLine.arguments.count > flagIndex + 1 {
+    _ = NSApplication.shared
+    dumpMenuBarMark(path: CommandLine.arguments[flagIndex + 1], styles: [BrandIcon.shippedStyle])
 }
 
 // Headless music check: `--dump-music-queue` prints what the music page would
