@@ -481,6 +481,45 @@ enum SelfTest {
         check("batches several settings into one redraw", notifications == 1)
         AppSettings.shared.onChange = previousOnChange
 
+        // Menu bar mark ------------------------------------------------------
+        // The template must be one opaque capsule with two knocked-out slots:
+        // that is what makes it read as "a bar of chips" instead of a blob.
+        let mark = BrandIcon.template(size: 36)
+        let pixels = 72
+        if let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixels,
+            pixelsHigh: pixels,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            mark.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+            NSGraphicsContext.restoreGraphicsState()
+
+            func alpha(_ x: Int, _ y: Int) -> Int {
+                guard x >= 0, y >= 0, x < pixels, y < pixels else { return 0 }
+                return Int((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) * 255)
+            }
+
+            let midY = pixels / 2
+            let row = (0..<pixels).map { alpha($0, midY) }
+            let opaque = row.filter { $0 > 128 }.count
+            let slots = row.filter { $0 < 40 }.count
+            check("menu bar mark is a capsule with knocked-out slots",
+                  mark.isTemplate && opaque > row.count / 2 && slots > row.count / 8)
+            check("menu bar mark leaves margins on every side",
+                  alpha(0, midY) < 40 && alpha(pixels - 1, midY) < 40 && alpha(pixels / 2, 0) < 40)
+        } else {
+            check("menu bar mark rasterises", false)
+        }
+
         // Restore the user's clipboard --------------------------------------
         pasteboard.clearContents()
         if let savedClipboard {

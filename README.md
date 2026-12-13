@@ -1,6 +1,6 @@
 # TouchBarPal
 
-[![Version](https://img.shields.io/badge/version-1.2-blue.svg)](../../releases/tag/v1.2)
+[![Version](https://img.shields.io/badge/version-1.3-blue.svg)](../../releases/tag/v1.3)
 [![macOS](https://img.shields.io/badge/macOS-13.0%2B-black.svg)](#适配系统)
 [![Architecture](https://img.shields.io/badge/arch-universal%20(arm64%20%2B%20x86__64)-lightgrey.svg)](#从源码构建)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -11,7 +11,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 ![TouchBarPal 主条演示](docs/images/demo.gif)
 
-> [下载 1.2 安装包](../../releases/tag/v1.2) · [安装说明](docs/INSTALL.md) · [从源码构建](docs/BUILDING.md) · [功能说明](docs/FEATURES.md)
+> [下载 1.3 安装包](../../releases/tag/v1.3) · [安装说明](docs/INSTALL.md) · [从源码构建](docs/BUILDING.md) · [功能说明](docs/FEATURES.md)
 
 ---
 
@@ -96,7 +96,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 | 项目 | 要求 |
 | --- | --- |
-| macOS | **13.0 Ventura 及以上**（1.2 在 macOS 26.7.3 上完成验证） |
+| macOS | **13.0 Ventura 及以上**（1.3 在 macOS 26.7.3 上完成验证） |
 | 硬件 | 带 **Touch Bar** 的 MacBook Pro（2016–2022，Intel / Apple Silicon 均可） |
 | 架构 | Universal 2，同时包含 `arm64` 与 `x86_64` |
 | 显示模式 | Touch Bar 需处于「App Controls with Control Strip」 |
@@ -109,12 +109,12 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 
 ---
 
-## 安装 1.2
+## 安装 1.3
 
-从 [Releases](../../releases/tag/v1.2) 下载：
+从 [Releases](../../releases/tag/v1.3) 下载：
 
-- `TouchBarPal-1.2-universal.dmg`（推荐）
-- `TouchBarPal-1.2-universal.zip`
+- `TouchBarPal-1.3-universal.dmg`（推荐）
+- `TouchBarPal-1.3-universal.zip`
 
 打开 DMG，把 **TouchBarPal** 拖进「应用程序」，然后：
 
@@ -131,7 +131,7 @@ TouchBarPal 是菜单栏 App，运行时不在 Dock 留图标，只挂在状态�
 ### 校验下载
 
 ```bash
-shasum -a 256 TouchBarPal-1.2-universal.dmg
+shasum -a 256 TouchBarPal-1.3-universal.dmg
 # 与 Releases 页面公布的 SHA-256 对比
 ```
 
@@ -156,7 +156,7 @@ open .build
 ./.build/TouchBarPal.app/Contents/MacOS/TouchBarPal --selftest
 ```
 
-打包 1.2 发布物：
+打包 1.3 发布物：
 
 ```bash
 ./tools/package.sh

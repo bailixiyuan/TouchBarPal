@@ -105,6 +105,66 @@ if let index = CommandLine.arguments.firstIndex(of: "--press-shortcut"),
     exit(ok ? 0 : 1)
 }
 
+// Renders the menu bar mark on light and dark strips for docs/preview.
+//   --dump-menubar-icon <out.png>
+if let flagIndex = CommandLine.arguments.firstIndex(of: "--dump-menubar-icon"),
+   CommandLine.arguments.count > flagIndex + 1 {
+    _ = NSApplication.shared
+    let path = CommandLine.arguments[flagIndex + 1]
+    let stripHeight: CGFloat = 96
+    let sizes: [CGFloat] = [18, 36, 72]
+    let canvas = NSSize(width: 300, height: stripHeight * 2)
+
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: Int(canvas.width * 2),
+        pixelsHigh: Int(canvas.height * 2),
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ) else { exit(1) }
+
+    rep.size = canvas
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current?.imageInterpolation = .high
+
+    // Light strip on top, dark strip below, marks repeated at 1x/2x/4x.
+    for (row, background) in [NSColor.white, NSColor(calibratedWhite: 0.12, alpha: 1)].enumerated() {
+        let strip = NSRect(x: 0, y: canvas.height - CGFloat(row + 1) * stripHeight,
+                           width: canvas.width, height: stripHeight)
+        background.setFill()
+        strip.fill()
+
+        var x = strip.minX + 24
+        for size in sizes {
+            let mark = BrandIcon.template(size: size)
+            mark.isTemplate = false
+            let tint: NSColor = row == 0 ? .black : .white
+            let tinted = NSImage(size: mark.size, flipped: false) { bounds in
+                mark.draw(in: bounds)
+                tint.setFill()
+                bounds.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: NSRect(x: x, y: strip.midY - size / 2, width: size, height: size))
+            x += size + 34
+        }
+    }
+
+    NSGraphicsContext.restoreGraphicsState()
+    if let data = rep.representation(using: .png, properties: [:]) {
+        try? data.write(to: URL(fileURLWithPath: path))
+        print("wrote \(path)")
+        exit(0)
+    }
+    exit(1)
+}
+
 // Headless music check: `--dump-music-queue` prints what the music page would
 // show for the running NetEase (needs it started with
 // --remote-debugging-port=9222). Used to verify the bridge without the bar.
